@@ -7,7 +7,7 @@
         "doc": "docs"
     },
     "scripts": {
-        "build": "tsc --definitely-invalid-flag",
+        "build": "node scripts/write-build-info.mjs && tsc -p tsconfig.json",
         "start": "node scripts/start-app.mjs",
         "start:dev": "node scripts/write-build-info.mjs && node --enable-source-maps --import @swc-node/register/esm-register --watch scripts/start-dev.mjs",
         "start:prod": "node scripts/start-app.mjs",
