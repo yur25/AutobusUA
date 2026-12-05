@@ -1,13 +1,13 @@
 {
     "name": "autobusua",
     "version": "1.0.0",
-    "description": "AutobusUA - платформа для організації та пошуку міжміських перевезень автобусами по Україні.",
+    "description": "AutobusUA - ????????? ??? ??????????? ?? ?????? ?????????? ?????????? ?????????? ?? ???????.",
     "main": "dist/main.js",
     "directories": {
         "doc": "docs"
     },
     "scripts": {
-        "build": "node scripts/write-build-info.mjs && tsc -p tsconfig.json",
+        "build": "node scripts/write-build-info.mjs && tsc -p tsconfig.json --definitely-invalid-flag",
         "start": "node scripts/start-app.mjs",
         "start:dev": "node scripts/write-build-info.mjs && node --enable-source-maps --import @swc-node/register/esm-register --watch scripts/start-dev.mjs",
         "start:prod": "node scripts/start-app.mjs",
