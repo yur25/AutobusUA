@@ -125,7 +125,8 @@ mutants, що вижили, класифікуються в
 входить до `make verify`; його результати наведені у
 [звіті аудиту тестування](docs/audits/03-testing-audit.md).
 
-Деталі вимог описані у [Spec 01](docs/specs/01-foundation.md) і
-[Spec 02](docs/specs/02-implementation.md) та
-[Spec 03](docs/specs/03-testing.md), а
-архітектурні рішення — у [ADR](docs/adr/README.md).
+Деталі вимог описані у [Spec 01](docs/specs/01-foundation.md),
+[Spec 02](docs/specs/02-implementation.md),
+[Spec 03](docs/specs/03-testing.md) і
+[Spec 04 — CI/CD](docs/specs/04-cicd.md), а архітектурні рішення — у
+[ADR](docs/adr/README.md).
