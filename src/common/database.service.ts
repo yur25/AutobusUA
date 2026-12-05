@@ -23,9 +23,30 @@ interface PgFailure {
     code?: unknown;
 }
 
+interface RequiredIndex {
+    name: string;
+    unique: boolean;
+}
+
+interface IndexReadinessRow extends QueryResultRow {
+    index_name: string;
+}
+
 const STARTUP_ATTEMPTS = 3;
 const MAX_TRANSACTION_RETRIES = 3;
 const RETRY_DELAYS_MS = [25, 50, 100];
+
+function isRequiredIndex(value: unknown): value is RequiredIndex {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        "name" in value &&
+        typeof value.name === "string" &&
+        /^[a-z][a-z0-9_]*$/.test(value.name) &&
+        "unique" in value &&
+        typeof value.unique === "boolean"
+    );
+}
 
 function retryDelay(index: number): number {
     return RETRY_DELAYS_MS[index] ?? RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1] ?? 100;
@@ -72,6 +93,7 @@ function sleep(milliseconds: number): Promise<void> {
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     private pool: Pool | undefined;
+    private requiredIndexes: RequiredIndex[] | undefined;
 
     constructor(private readonly logger: StructuredLogger) {}
 
@@ -99,6 +121,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
                 await pool.query("SELECT now()");
                 this.logger.log("database.startup.connection_verified", { attempt });
                 await this.applyMigrations();
+                this.requiredIndexes = await this.readRequiredIndexes();
                 return;
             } catch (error) {
                 lastError = error;
@@ -155,6 +178,29 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
 
     async checkReadiness(): Promise<void> {
         await this.query("health.readiness", "SELECT now()");
+        const requiredIndexes = this.requiredIndexes ?? (await this.readRequiredIndexes());
+        const result = await this.query<IndexReadinessRow>(
+            "health.readiness.indexes",
+            `SELECT expected.index_name
+             FROM unnest($1::text[], $2::boolean[]) AS expected(index_name, is_unique)
+             LEFT JOIN pg_class AS index_relation
+               ON index_relation.relname = expected.index_name
+              AND index_relation.relnamespace = 'public'::regnamespace
+              AND index_relation.relkind = 'i'
+             LEFT JOIN pg_index AS index_state
+               ON index_state.indexrelid = index_relation.oid
+             WHERE index_relation.oid IS NULL
+                OR index_state.indisvalid IS NOT TRUE
+                OR index_state.indisready IS NOT TRUE
+                OR index_state.indisunique <> expected.is_unique`,
+            [
+                requiredIndexes.map((index) => index.name),
+                requiredIndexes.map((index) => index.unique),
+            ],
+        );
+        if (result.rows.length > 0) {
+            throw new ServiceUnavailableException("Required database indexes are not ready");
+        }
     }
 
     async withTransaction<T>(
@@ -283,6 +329,22 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
             }
             client.release();
         }
+    }
+
+    private async readRequiredIndexes(): Promise<RequiredIndex[]> {
+        const manifestPath = fileURLToPath(
+            new URL("../../database/index-operations/manifest.json", import.meta.url),
+        );
+        const manifestContent = await readFile(manifestPath, "utf8");
+        const manifest: unknown = JSON.parse(manifestContent);
+        if (!Array.isArray(manifest) || manifest.length === 0 || !manifest.every(isRequiredIndex)) {
+            throw new Error("database/index-operations/manifest.json is invalid");
+        }
+        const names = new Set(manifest.map((index) => index.name));
+        if (names.size !== manifest.length) {
+            throw new Error("database/index-operations/manifest.json contains duplicate names");
+        }
+        return manifest;
     }
 
     private async connect(operation: string): Promise<PoolClient> {

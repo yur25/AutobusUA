@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help install dev start build test coverage smoke mutation typecheck lint format format-check verify db-up db-down db-migrate
+.PHONY: help install dev start build test coverage smoke mutation typecheck lint format format-check verify db-up db-down db-migrate db-indexes
 
 help:
 	@echo Available targets:
@@ -20,6 +20,7 @@ help:
 	@echo   db-up         Start the local PostgreSQL service
 	@echo   db-down       Stop local services without removing database data
 	@echo   db-migrate    Apply pending PostgreSQL migrations
+	@echo   db-indexes    Apply manual indexes (DB_OPERATION_TARGET=<database>)
 
 install:
 	npm ci
@@ -36,6 +37,7 @@ build:
 test:
 	docker compose up -d --wait postgres
 	npm run db:migrate:test
+	npm run db:indexes:test
 	npm run test:unit
 	npm run test:integration
 	npm run test:e2e
@@ -46,6 +48,7 @@ coverage:
 smoke:
 	docker compose up -d --wait postgres
 	npm run db:migrate:test
+	npm run db:indexes:test
 	npm run smoke:test
 
 mutation:
@@ -74,3 +77,6 @@ db-down:
 
 db-migrate:
 	npm run db:migrate
+
+db-indexes:
+	npm run db:indexes -- --target=$(DB_OPERATION_TARGET)

@@ -13,12 +13,14 @@
         "start:prod": "node scripts/start-app.mjs",
         "db:migrate": "npm run build && node scripts/migrate.mjs",
         "db:migrate:test": "npm run build && node scripts/migrate-test.mjs",
+        "db:indexes": "node scripts/apply-index-operations.mjs",
+        "db:indexes:test": "node scripts/apply-index-operations.mjs --test",
         "format": "prettier --write .",
         "format:check": "prettier --check .",
         "lint": "eslint .",
         "typecheck": "node scripts/write-build-info.mjs && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
         "test": "vitest run",
-        "test:unit": "vitest run src",
+        "test:unit": "vitest run src scripts",
         "test:integration": "vitest run tests/integration",
         "test:e2e": "vitest run tests/e2e",
         "test:coverage": "vitest run --coverage",
@@ -85,5 +87,8 @@
         "*.{json,md}": [
             "prettier --write"
         ]
+    },
+    "overrides": {
+        "cross-spawn": "7.1.1"
     }
 }

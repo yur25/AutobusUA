@@ -1,0 +1,30 @@
+[
+    {
+        "name": "carrier_application_one_pending_per_user",
+        "unique": true
+    },
+    {
+        "name": "carrier_application_created_id_idx",
+        "unique": false
+    },
+    {
+        "name": "trip_departure_id_idx",
+        "unique": false
+    },
+    {
+        "name": "trip_carrier_departure_idx",
+        "unique": false
+    },
+    {
+        "name": "ticket_one_active_per_passenger_trip",
+        "unique": true
+    },
+    {
+        "name": "ticket_passenger_purchased_idx",
+        "unique": false
+    },
+    {
+        "name": "idempotency_expiry_idx",
+        "unique": false
+    }
+]

@@ -1,0 +1,14 @@
+.git
+.github
+.husky
+node_modules
+dist
+coverage
+reports
+.stryker-tmp
+.env
+.env.*
+!.env.example
+!.env.test.example
+tests
+*.log

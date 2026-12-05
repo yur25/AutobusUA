@@ -3,9 +3,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import process from "node:process";
 
+const configuredCommit = [process.env.RENDER_GIT_COMMIT, process.env.GIT_COMMIT]
+    .map((value) => value?.trim())
+    .find((value) => value);
 const commit =
-    process.env.GIT_COMMIT?.trim() ??
-    execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    configuredCommit ?? execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 
 if (!/^[\da-f]{40,64}$/i.test(commit)) {
     throw new Error("GIT_COMMIT must contain a full Git commit SHA.");
