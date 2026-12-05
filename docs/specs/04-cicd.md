@@ -28,8 +28,9 @@ Dockerfile відсутні; Compose запускає локальну PostgreSQ
 - GitHub Actions, commit checks, захист `main` і тимчасова CI-БД.
 - Публічне Render Free staging із Render PostgreSQL, авто-deploy після CI та
   SHA задеплоєного commit в `/version`.
-- Dockerfile, startup migrations, ручні backfill/index operations, окремий
-  seed, backward-compatible rollout і аудит CI.
+- Dockerfile, startup migrations, ручні index operations, принцип окремого
+  виконання майбутніх backfills, окремий seed, backward-compatible rollout і
+  аудит CI.
 
 ### Out of scope
 
@@ -42,8 +43,12 @@ Dockerfile відсутні; Compose запускає локальну PostgreSQ
 
 ## Implementation
 
-AC-10 реалізовано в коді та операційній документації. Staging provisioning і
-публічний deployment у межах цього кроку не виконувалися.
+Реалізовано CI, захист `main`, окрему операцію індексів і публічний staging
+на Render Free. Зміни Blueprint синхронізуються вручну після успішного CI,
+тоді як auto-deploy Web Service налаштований на `After CI Checks Pass`.
+Перший deployment і повторний deployment перевірено вручну; повний сценарій
+автоматичного deployment після нового merge та відмову нового rollout ще не
+перевірено наскрізь.
 
 ## Acceptance Criteria
 
@@ -71,22 +76,24 @@ AC-10 реалізовано в коді та операційній докум�
 - **AC-8:** Startup migrations сумісні зі старою і новою версіями; несумісні
   зміни відкладаються за expand-and-contract. Rollback після успішного deploy
   ініціюється вручну.
-- **AC-9:** Уповноважений адміністратор запускає backfills вручну, окремо від
-  startup/deployment; batch фіксуються окремо, а паралельні прикладні читання
-  й записи задіяних таблиць успішні.
+- **AC-9:** Конкретні backfill-операції в цій лабораторній не реалізуються,
+  оскільки потреби в них немає. Майбутні backfills уповноважений адміністратор
+  запускає вручну, окремо від startup, structural migrations і deployment.
 - **AC-10:** Standalone-індекси створюються окремою ручною операцією, не
   startup-міграціями. Сім індексів із
   `database/index-operations/manifest.json` включають два часткові UNIQUE,
   потрібні для цілісності; первинні ключі та звичайні UNIQUE constraints
   лишаються у structural migration, а невикористаний
-  `user_session_expiry_idx` видаляється. Уповноважений адміністратор запускає
-  операцію з робочої станції проти явної цільової БД; GitHub Actions,
-  Render shell і One-Off Jobs не використовуються. Кожне створення виконується
-  окремою командою `CREATE INDEX CONCURRENTLY` поза транзакцією, де це
-  застосовно. Runner серіалізує повтори, перевіряє наявність, `indisvalid`,
-  `indisready` і очікувану унікальність; при помилці не видаляє індекс
-  автоматично, а повідомляє про перевірку й безпечне відновлення. Readiness
-  перевіряє весь manifest і блокує трафік до готовності необхідних індексів.
+  `user_session_expiry_idx` видаляється. Індекси staging/production створює
+  уповноважений адміністратор вручну з робочої станції проти явної цільової
+  БД, без GitHub Actions, Render shell чи One-Off Jobs. CI може запускати
+  runner виключно проти тимчасової БД `autobusua_test`. Кожне створення
+  виконується окремою командою `CREATE INDEX CONCURRENTLY` поза транзакцією,
+  де це застосовно. Runner серіалізує повтори, перевіряє наявність,
+  `indisvalid`, `indisready` і очікувану унікальність; при помилці не видаляє
+  індекс автоматично, а повідомляє про перевірку й безпечне відновлення.
+  Readiness перевіряє весь manifest і блокує трафік до готовності необхідних
+  індексів.
 - **AC-11:** Seed відокремлений від міграцій і не запускається автоматично при
   звичайному deployment.
 - **AC-12:** Без persistent disk Render передає трафік новому instance після
@@ -107,8 +114,9 @@ AC-10 реалізовано в коді та операційній докум�
   disk. На свіжій ізольованій PostgreSQL перевірити structural migrations,
   окреме застосування семи індексів, відмову readiness за відсутнього або
   невалідного індексу, помилку concurrent UNIQUE побудови та ручне відновлення.
-  Переконатися, що CI запускає runner лише проти `autobusua_test`, а
-  production/staging credentials недоступні workflow.
+  Переконатися, що CI запускає runner виключно проти тимчасової
+  `autobusua_test`, а індекси staging/production створює адміністратор із
+  робочої станції; production/staging credentials недоступні workflow.
 - Перевірити [Definition of Done](../../standards/definition-of-done.md) та
   [verification checklist](../../standards/verification-checklist.md).
 

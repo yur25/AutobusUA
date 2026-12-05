@@ -32,6 +32,22 @@ Render Free does not provide One-Off Jobs or shell access. Operators must run
 these explicit operations from an authorized environment with database access;
 GitHub Actions must never receive staging or production credentials.
 
+## Render Blueprint synchronization
+
+The staging Blueprint has Auto Sync disabled. The Web Service separately
+tracks `main` with Auto-Deploy set to `After CI Checks Pass`; ordinary code
+deployments do not require a Blueprint sync. When `render.yaml` changes, an
+authorized operator must wait for successful CI on `main`, review the
+Blueprint changes and their cost, and then run a manual Blueprint sync in
+Render. A sync can itself trigger a deployment, so do not sync an unverified
+revision.
+
+The Web Service's `DATABASE_URL` is sourced from the Render database through
+`fromDatabase`. After rotating the database's default credentials, manually
+sync the Blueprint and verify that the Web Service reconnects and
+`/health/ready` succeeds. Plan credential rotation to avoid interrupting the
+running service; never put connection strings in source control or CI.
+
 ## Manual index operations
 
 The seven required standalone indexes are listed in

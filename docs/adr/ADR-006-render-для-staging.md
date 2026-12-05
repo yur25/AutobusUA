@@ -47,7 +47,8 @@ checks та контроль версії задеплоєного commit.
   Після завершення 30 днів база стає недоступною; після наступних 14 днів
   grace period Render видаляє її разом із даними. Web Service також обмежений
   спільними для workspace годинами, bandwidth і build-pipeline usage;
-  вичерпання квот може призвести до призупинення сервісів або нових build-ів.
+  вичерпання квот може призвести до призупинення сервісів або нових build-ів,
+  а перевищення деяких квот — до оплати за наявності платіжного методу.
 
 ### Option 2: Власний VPS з Docker Compose
 
@@ -77,6 +78,12 @@ Zero downtime під час deployment не є гарантією постійн
 перезапустити Web Service чи PostgreSQL та проводити maintenance БД.
 Health checks і zero-downtime rollout також не замінюють backward-compatible
 migrations.
+
+Документація Render описує zero-downtime deployments без persistent disk,
+але Dashboard пропонував Starter з формулюванням, що він також включає
+Zero downtime. Це неузгодженість джерел щодо Free: під час одного ручного
+повторного deployment staging 194 послідовні запити readiness не виявили
+помилок, але ця вибірка не підтверджує платформну гарантію.
 
 Автоматичного production deployment у межах цього рішення немає. Майбутнє
 production потребує окремого вибору тарифу та конфігурації, що забезпечують
@@ -119,7 +126,10 @@ production потребує окремого вибору тарифу та ко
   backups, яких Free PostgreSQL не надає.
 - **Плутання zero-downtime deployment із безперервним uptime:** не підключати
   persistent disk, налаштувати health check і враховувати окремо sleep,
-  maintenance та платформні restarts.
+  maintenance та платформні restarts. Не покладатися на гарантію Free без
+  уточнення суперечності між документацією та Dashboard.
+- **Платне перевищення квот:** контролювати спільне споживання workspace та
+  умови тарифу; не змінювати спільні billing settings без згоди власника.
 - **Несумісність схеми при rollout/rollback:** застосовувати backward-compatible
   expand-and-contract зміни; rollback після успішного deploy ініціювати вручну.
 - **Надмірні CI-повноваження:** CI запускає тести тільки на окремій тимчасовій
