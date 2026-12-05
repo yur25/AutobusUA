@@ -26,12 +26,6 @@ CREATE TABLE carrier_application (
     )
 );
 
-CREATE UNIQUE INDEX carrier_application_one_pending_per_user
-    ON carrier_application (applicant_id)
-    WHERE status = 'PENDING';
-CREATE INDEX carrier_application_created_id_idx
-    ON carrier_application (created_at DESC, id);
-
 CREATE TABLE trip (
     id uuid PRIMARY KEY,
     carrier_id uuid NOT NULL REFERENCES app_user(id) ON DELETE RESTRICT,
@@ -48,9 +42,6 @@ CREATE TABLE trip (
     CHECK (lower(btrim(origin)) <> lower(btrim(destination)))
 );
 
-CREATE INDEX trip_departure_id_idx ON trip (departure_at, id);
-CREATE INDEX trip_carrier_departure_idx ON trip (carrier_id, departure_at, id);
-
 CREATE TABLE ticket (
     id uuid PRIMARY KEY,
     passenger_id uuid NOT NULL REFERENCES app_user(id) ON DELETE RESTRICT,
@@ -65,19 +56,12 @@ CREATE TABLE ticket (
     )
 );
 
-CREATE UNIQUE INDEX ticket_one_active_per_passenger_trip
-    ON ticket (passenger_id, trip_id)
-    WHERE status = 'ACTIVE';
-CREATE INDEX ticket_passenger_purchased_idx
-    ON ticket (passenger_id, purchased_at DESC, id);
-
 CREATE TABLE user_session (
     id_hash char(64) PRIMARY KEY,
     user_id uuid NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
     expires_at timestamptz NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX user_session_expiry_idx ON user_session (expires_at);
 
 CREATE TABLE idempotency_record (
     id uuid PRIMARY KEY,
@@ -99,4 +83,3 @@ CREATE TABLE idempotency_record (
         (status = 'COMPLETED' AND response_status IS NOT NULL AND response_body IS NOT NULL AND completed_at IS NOT NULL)
     )
 );
-CREATE INDEX idempotency_expiry_idx ON idempotency_record (expires_at);

@@ -10,6 +10,30 @@ function databaseWithPool(pool: object): DatabaseService {
 }
 
 describe("DatabaseService failure handling", () => {
+    it("returns 503 until all required indexes are valid and ready", async () => {
+        const missingIndexPool = {
+            query: vi
+                .fn()
+                .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+                .mockResolvedValueOnce({
+                    rows: [{ index_name: "ticket_one_active_per_passenger_trip" }],
+                    rowCount: 1,
+                }),
+        };
+        await expect(databaseWithPool(missingIndexPool).checkReadiness()).rejects.toBeInstanceOf(
+            ServiceUnavailableException,
+        );
+
+        const readyPool = {
+            query: vi
+                .fn()
+                .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+                .mockResolvedValueOnce({ rows: [], rowCount: 0 }),
+        };
+        await expect(databaseWithPool(readyPool).checkReadiness()).resolves.toBeUndefined();
+        expect(readyPool.query).toHaveBeenCalledTimes(2);
+    });
+
     it.each([
         ["connection class errors", "08006", true],
         ["connection refusal", "ECONNREFUSED", true],

@@ -50,10 +50,22 @@ Compose ізолює PostgreSQL від системних портів, публ
 потрібні разом, пароль має містити щонайменше 12 символів. Без них API
 запускається без адміністратора.
 
-`make db-migrate` застосовує міграції окремо; під час звичайного запуску вони
-також виконуються автоматично. Шлях до міграцій визначається від модуля
+`make db-migrate` застосовує структурні міграції окремо; під час звичайного
+запуску вони також виконуються автоматично. Операційні індекси не створюються
+міграціями. Для ручного запуску проти явно підтвердженої БД задайте
+`DATABASE_URL` поза історією команд і виконайте, наприклад,
+`make db-indexes DB_OPERATION_TARGET=YOUR_RENDER_EXTERNAL_HOST/autobusua_staging`
+(підставте host із зовнішнього Render URL). CI застосовує ці
+індекси окремо лише до `autobusua_test`. Readiness не пропускає трафік, доки
+всі необхідні індекси не створені, валідні й готові.
+
+Для нової локальної БД виконайте `make db-migrate`, а потім
+`make db-indexes DB_OPERATION_TARGET=localhost/autobusua` перед перевіркою
+`/health/ready`; змініть ціль, якщо host або назва БД у `.env` відрізняються.
+
+Шлях до structural migrations та manifest індексів визначається від модуля
 застосунку, а не від поточної директорії; під час перенесення збірки потрібно
-зберегти каталог `database/migrations` поруч із каталогом `dist`.
+зберегти `database/migrations` і `database/index-operations` поруч із `dist`.
 
 Прострочені завершені записи ідемпотентності періодично видаляються;
 кількість видалених записується в лог.
@@ -93,6 +105,26 @@ make build
 make start
 ```
 
+Container image:
+
+```bash
+docker build --build-arg GIT_COMMIT="$(git rev-parse HEAD)" -t autobusua .
+docker run --rm -e DATABASE_URL=postgresql://... -p 10000:10000 autobusua
+```
+
+Контейнер запускає `scripts/start-app.mjs`; під час NestJS startup виконується
+перевірка PostgreSQL і структурні міграції з `database/migrations` до відкриття
+HTTP listener. Render передає `RENDER_GIT_COMMIT` у Docker build, і цей SHA
+вбудовується у `/version`.
+
+GitHub Actions запускає `make verify` на PR і push у `main`, окремо перевіряє
+нові повідомлення комітів у PR та використовує тимчасову PostgreSQL із Compose.
+Налаштуйте для `main` required status checks `verify` і
+`conventional-commits`; `render.yaml` задає staging service, який автоматично
+деплоїться лише з `main` після успішних CI checks. Застосуйте Blueprint у
+Render. Для правил ручних database operations і одноразового bootstrap
+адміністратора див. [інструкції з database operations](docs/operations/04-database-operations.md).
+
 Повний локальний pipeline перевірок:
 
 ```bash
@@ -104,8 +136,9 @@ make verify
 перевіряє branch coverage `CarriersService`.
 
 `make test` піднімає PostgreSQL через Docker Compose, чекає на її готовність,
-застосовує міграції до тестової БД та послідовно запускає unit, integration і
-E2E тести. Unit-тести розміщені біля класів у `src/`; integration та E2E —
+застосовує structural migrations та індекси до тестової БД і послідовно
+запускає unit, integration і E2E тести. Unit-тести розміщені біля класів у
+`src/` і `scripts/`; integration та E2E —
 відповідно в `tests/integration/` та `tests/e2e/`. Integration/E2E працюють зі
 справжньою PostgreSQL. E2E запускають зібраний застосунок окремим процесом.
 `CarriersService` має 100% покриття логічних гілок; його unit-тести

@@ -1,0 +1,60 @@
+name: CI
+
+on:
+    pull_request:
+        branches:
+            - main
+    push:
+        branches:
+            - main
+
+permissions:
+    contents: read
+
+jobs:
+    verify:
+        name: verify
+        runs-on: ubuntu-latest
+        env:
+            POSTGRES_PASSWORD: ci-only-password
+            TEST_DATABASE_URL: postgresql://autobusua:ci-only-password@localhost:55432/autobusua_test
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v4
+
+            - name: Set up Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Run verification pipeline
+              run: make verify
+
+            - name: Remove temporary PostgreSQL
+              if: always()
+              run: docker compose down --volumes --remove-orphans
+
+    conventional-commits:
+        name: conventional-commits
+        if: github.event_name == 'pull_request'
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check out repository history
+              uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+
+            - name: Set up Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 24
+
+            - name: Validate new commit messages
+              env:
+                  PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+                  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+              run: node scripts/check-commit-messages.mjs
