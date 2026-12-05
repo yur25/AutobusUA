@@ -1,0 +1,16 @@
+SELECT expected.name AS index_name,
+       index_relation.oid IS NOT NULL AS index_exists,
+       (index_state.indisvalid IS TRUE
+        AND index_state.indisready IS TRUE
+        AND index_state.indisunique = expected."unique"
+        AND pg_catalog.pg_get_indexdef(index_relation.oid) = expected.definition) IS TRUE AS healthy
+FROM pg_catalog.jsonb_to_recordset($1::jsonb)
+     AS expected(name text, "unique" boolean, definition text)
+LEFT JOIN pg_catalog.pg_namespace AS index_schema
+  ON index_schema.nspname = 'public'
+LEFT JOIN pg_catalog.pg_class AS index_relation
+  ON index_relation.relnamespace = index_schema.oid
+ AND index_relation.relname = expected.name
+ AND index_relation.relkind = 'i'
+LEFT JOIN pg_catalog.pg_index AS index_state
+  ON index_state.indexrelid = index_relation.oid
