@@ -16,7 +16,7 @@ describe("DatabaseService failure handling", () => {
                 .fn()
                 .mockResolvedValueOnce({ rows: [], rowCount: 1 })
                 .mockResolvedValueOnce({
-                    rows: [{ index_name: "ticket_one_active_per_passenger_trip" }],
+                    rows: [{ index_name: "ticket_one_active_per_passenger_trip", healthy: false }],
                     rowCount: 1,
                 }),
         };
@@ -28,7 +28,10 @@ describe("DatabaseService failure handling", () => {
             query: vi
                 .fn()
                 .mockResolvedValueOnce({ rows: [], rowCount: 1 })
-                .mockResolvedValueOnce({ rows: [], rowCount: 0 }),
+                .mockResolvedValueOnce({
+                    rows: Array.from({ length: 7 }, () => ({ healthy: true })),
+                    rowCount: 7,
+                }),
         };
         await expect(databaseWithPool(readyPool).checkReadiness()).resolves.toBeUndefined();
         expect(readyPool.query).toHaveBeenCalledTimes(2);

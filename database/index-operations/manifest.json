@@ -1,30 +1,37 @@
 [
     {
         "name": "carrier_application_one_pending_per_user",
-        "unique": true
+        "unique": true,
+        "definition": "CREATE UNIQUE INDEX carrier_application_one_pending_per_user ON public.carrier_application USING btree (applicant_id) WHERE (status = 'PENDING'::text)"
     },
     {
         "name": "carrier_application_created_id_idx",
-        "unique": false
+        "unique": false,
+        "definition": "CREATE INDEX carrier_application_created_id_idx ON public.carrier_application USING btree (created_at DESC, id)"
     },
     {
         "name": "trip_departure_id_idx",
-        "unique": false
+        "unique": false,
+        "definition": "CREATE INDEX trip_departure_id_idx ON public.trip USING btree (departure_at, id)"
     },
     {
         "name": "trip_carrier_departure_idx",
-        "unique": false
+        "unique": false,
+        "definition": "CREATE INDEX trip_carrier_departure_idx ON public.trip USING btree (carrier_id, departure_at, id)"
     },
     {
         "name": "ticket_one_active_per_passenger_trip",
-        "unique": true
+        "unique": true,
+        "definition": "CREATE UNIQUE INDEX ticket_one_active_per_passenger_trip ON public.ticket USING btree (passenger_id, trip_id) WHERE (status = 'ACTIVE'::text)"
     },
     {
         "name": "ticket_passenger_purchased_idx",
-        "unique": false
+        "unique": false,
+        "definition": "CREATE INDEX ticket_passenger_purchased_idx ON public.ticket USING btree (passenger_id, purchased_at DESC, id)"
     },
     {
         "name": "idempotency_expiry_idx",
-        "unique": false
+        "unique": false,
+        "definition": "CREATE INDEX idempotency_expiry_idx ON public.idempotency_record USING btree (expires_at)"
     }
 ]
