@@ -8,19 +8,7 @@ import { Client } from "pg";
 
 const operationDirectory = fileURLToPath(new URL("../database/index-operations/", import.meta.url));
 const manifestPath = resolve(operationDirectory, "manifest.json");
-const indexStateQuery = `
-    SELECT index_state.indisvalid AS valid,
-           index_state.indisready AS ready,
-           index_state.indisunique AS is_unique
-    FROM pg_class AS index_relation
-    JOIN pg_namespace AS index_schema
-      ON index_schema.oid = index_relation.relnamespace
-    JOIN pg_index AS index_state
-      ON index_state.indexrelid = index_relation.oid
-    WHERE index_schema.nspname = 'public'
-      AND index_relation.relname = $1
-      AND index_relation.relkind = 'i'
-`;
+const indexStateQuery = await readFile(resolve(operationDirectory, "validation.query"), "utf8");
 const advisoryLockId = 746386507413;
 
 function isManifestEntry(value) {
@@ -31,7 +19,10 @@ function isManifestEntry(value) {
         typeof value.name === "string" &&
         /^[a-z][a-z0-9_]*$/.test(value.name) &&
         "unique" in value &&
-        typeof value.unique === "boolean"
+        typeof value.unique === "boolean" &&
+        "definition" in value &&
+        typeof value.definition === "string" &&
+        value.definition.length > 0
     );
 }
 
@@ -60,7 +51,7 @@ export async function loadIndexOperations() {
     }
 
     return Promise.all(
-        manifestValue.map(async ({ name, unique }) => {
+        manifestValue.map(async ({ name, unique, definition }) => {
             const sql = (await readFile(resolve(operationDirectory, `${name}.sql`), "utf8")).trim();
             const match =
                 /^CREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+([a-z][a-z0-9_]*)\s+ON\b/i.exec(sql);
@@ -75,13 +66,16 @@ export async function loadIndexOperations() {
                     `Index operation ${name} must be one matching CREATE INDEX CONCURRENTLY statement`,
                 );
             }
-            return { name, unique, sql };
+            return { name, unique, definition, sql };
         }),
     );
 }
 
-async function inspectIndex(client, name) {
-    const result = await client.query(indexStateQuery, [name]);
+async function inspectIndex(client, operation) {
+    const result = await client.query(indexStateQuery, [JSON.stringify([operation])]);
+    if (result.rows.length !== 1) {
+        throw new Error(`Unexpected catalog validation result for index ${operation.name}`);
+    }
     return result.rows[0];
 }
 
@@ -102,13 +96,13 @@ function invalidIndexRecovery(name) {
 }
 
 export async function applyIndexOperation(client, operation) {
-    const existing = await inspectIndex(client, operation.name);
-    if (existing) {
-        if (existing.valid && existing.ready && existing.is_unique === operation.unique) {
+    const existing = await inspectIndex(client, operation);
+    if (existing.index_exists) {
+        if (existing.healthy) {
             return "already-valid";
         }
         throw new Error(
-            `Index ${operation.name} already exists but is invalid, unready, or has unexpected uniqueness. ${invalidIndexRecovery(operation.name)}`,
+            `Index ${operation.name} already exists but is invalid, unready, or has an unexpected definition. ${invalidIndexRecovery(operation.name)}`,
         );
     }
 
@@ -118,7 +112,7 @@ export async function applyIndexOperation(client, operation) {
         const code = postgresErrorCode(error) ?? "unknown";
         let residue;
         try {
-            residue = await inspectIndex(client, operation.name);
+            residue = await inspectIndex(client, operation);
         } catch {
             throw new Error(
                 `Index ${operation.name} creation failed with PostgreSQL error ${code}; its catalog state could not be inspected. Check the database before retrying.`,
@@ -126,7 +120,7 @@ export async function applyIndexOperation(client, operation) {
             );
         }
 
-        const recovery = residue
+        const recovery = residue.index_exists
             ? ` A catalog entry remains. ${invalidIndexRecovery(operation.name)}`
             : " No index remains; correct the cause and retry.";
         const duplicateGuidance = operation.unique
@@ -138,8 +132,8 @@ export async function applyIndexOperation(client, operation) {
         );
     }
 
-    const created = await inspectIndex(client, operation.name);
-    if (!created || !created.valid || !created.ready || created.is_unique !== operation.unique) {
+    const created = await inspectIndex(client, operation);
+    if (!created.healthy) {
         throw new Error(
             `Index ${operation.name} did not pass catalog validation after creation. ${invalidIndexRecovery(operation.name)}`,
         );

@@ -98,10 +98,16 @@ the compatible schema expansion and index operation against staging with the
 reviewed release-candidate image before allowing its new code to receive
 traffic.
 
-Readiness requires every manifest index to exist in `public` and have
-`pg_index.indisvalid`, `indisready`, and the expected uniqueness. Render routes
-traffic only after `/health/ready` succeeds; the previous instance remains
-active during a failed rollout.
+Readiness requires every manifest index to exist in `public`, be valid and
+ready, and match the expected uniqueness and canonical `pg_get_indexdef`
+definition, including table, access method, keys, ordering, and predicate.
+The runner uses the same catalog validation before and after each operation.
+The manifest definitions are verified against PostgreSQL 17: when changing an
+index or upgrading PostgreSQL, verify the SQL and canonical definitions
+together against a disposable database before deployment. An unexpected
+definition blocks readiness and requires operator inspection; it is never
+automatically dropped. Render routes traffic only after `/health/ready`
+succeeds; the previous instance remains active during a failed rollout.
 
 The runner serializes itself with a PostgreSQL advisory lock, performs each
 statement outside a transaction, and verifies the catalog after each build.

@@ -46,9 +46,9 @@ Dockerfile відсутні; Compose запускає локальну PostgreSQ
 Реалізовано CI, захист `main`, окрему операцію індексів і публічний staging
 на Render Free. Зміни Blueprint синхронізуються вручну після успішного CI,
 тоді як auto-deploy Web Service налаштований на `After CI Checks Pass`.
-Перший deployment і повторний deployment перевірено вручну; повний сценарій
-автоматичного deployment після нового merge та відмову нового rollout ще не
-перевірено наскрізь.
+Перший deployment і повторний deployment перевірено вручну; автоматичний
+deployment після merge PR #6 і успішного CI також підтверджено. Відмову
+нового rollout ще не перевірено наскрізь.
 
 ## Acceptance Criteria
 
@@ -90,7 +90,8 @@ Dockerfile відсутні; Compose запускає локальну PostgreSQ
   runner виключно проти тимчасової БД `autobusua_test`. Кожне створення
   виконується окремою командою `CREATE INDEX CONCURRENTLY` поза транзакцією,
   де це застосовно. Runner серіалізує повтори, перевіряє наявність,
-  `indisvalid`, `indisready` і очікувану унікальність; при помилці не видаляє
+  `indisvalid`, `indisready`, очікувану унікальність і визначення індексу;
+  при помилці не видаляє
   індекс автоматично, а повідомляє про перевірку й безпечне відновлення.
   Readiness перевіряє весь manifest і блокує трафік до готовності необхідних
   індексів.
@@ -113,7 +114,8 @@ Dockerfile відсутні; Compose запускає локальну PostgreSQ
 - На staging звірити SHA `/version`, `/health/ready`, branch та відсутність
   disk. На свіжій ізольованій PostgreSQL перевірити structural migrations,
   окреме застосування семи індексів, відмову readiness за відсутнього або
-  невалідного індексу, помилку concurrent UNIQUE побудови та ручне відновлення.
+  невалідного індексу чи неправильної структури з правильною назвою, помилку
+  concurrent UNIQUE побудови та ручне відновлення.
   Переконатися, що CI запускає runner виключно проти тимчасової
   `autobusua_test`, а індекси staging/production створює адміністратор із
   робочої станції; production/staging credentials недоступні workflow.

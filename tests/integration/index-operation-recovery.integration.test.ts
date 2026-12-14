@@ -35,6 +35,7 @@ describe("concurrent index operation recovery", () => {
         const operation = {
             name: indexName,
             unique: true,
+            definition: `CREATE UNIQUE INDEX ${indexName} ON public.${tableName} USING btree (value) WHERE active`,
             sql: `CREATE UNIQUE INDEX CONCURRENTLY ${indexName} ON public.${tableName} (value) WHERE active;`,
         };
         let tableCreated = false;
@@ -121,4 +122,68 @@ describe("concurrent index operation recovery", () => {
             await database.onApplicationShutdown();
         }
     });
+
+    it.each([
+        [
+            "wrong key",
+            "carrier_application_one_pending_per_user",
+            "ON public.carrier_application (id) WHERE status = 'PENDING'",
+            "(id)",
+        ],
+        [
+            "wrong predicate",
+            "carrier_application_one_pending_per_user",
+            "ON public.carrier_application (applicant_id) WHERE status = 'VERIFIED'",
+            "'VERIFIED'::text",
+        ],
+        [
+            "wrong table",
+            "carrier_application_one_pending_per_user",
+            "ON public.trip (id)",
+            "ON public.trip",
+        ],
+        [
+            "wrong sort direction",
+            "trip_departure_id_idx",
+            "ON public.trip (departure_at DESC, id)",
+            "departure_at DESC",
+        ],
+    ])(
+        "rejects a correctly named index with %s and leaves it untouched",
+        async (_label, name, target, fragment) => {
+            const operation = (await loadIndexOperations()).find((item) => item.name === name);
+            if (!operation) {
+                throw new Error(`Expected ${name} in the manifest`);
+            }
+
+            database = new DatabaseService(createLogger());
+            await database.onModuleInit();
+            await expect(database.checkReadiness()).resolves.toBeUndefined();
+            await client.query(`DROP INDEX CONCURRENTLY public.${operation.name}`);
+            try {
+                await client.query(
+                    `CREATE ${operation.unique ? "UNIQUE " : ""}INDEX CONCURRENTLY ${operation.name} ${target}`,
+                );
+                await expect(applyIndexOperation(client, operation)).rejects.toThrow(
+                    "unexpected definition",
+                );
+                const wrong = await client.query<{ definition: string }>(
+                    "SELECT pg_get_indexdef($1::regclass) AS definition",
+                    [`public.${operation.name}`],
+                );
+                expect(wrong.rows[0]?.definition).toContain(fragment);
+                await expect(database.checkReadiness()).rejects.toBeInstanceOf(
+                    ServiceUnavailableException,
+                );
+            } finally {
+                await client.query(`DROP INDEX CONCURRENTLY IF EXISTS public.${operation.name}`);
+                await applyIndexOperation(client, operation);
+                await database.onApplicationShutdown();
+            }
+            database = new DatabaseService(createLogger());
+            await database.onModuleInit();
+            await expect(database.checkReadiness()).resolves.toBeUndefined();
+        },
+        30_000,
+    );
 });

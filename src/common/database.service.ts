@@ -26,10 +26,12 @@ interface PgFailure {
 interface RequiredIndex {
     name: string;
     unique: boolean;
+    definition: string;
 }
 
 interface IndexReadinessRow extends QueryResultRow {
     index_name: string;
+    healthy: boolean;
 }
 
 const STARTUP_ATTEMPTS = 3;
@@ -44,7 +46,10 @@ function isRequiredIndex(value: unknown): value is RequiredIndex {
         typeof value.name === "string" &&
         /^[a-z][a-z0-9_]*$/.test(value.name) &&
         "unique" in value &&
-        typeof value.unique === "boolean"
+        typeof value.unique === "boolean" &&
+        "definition" in value &&
+        typeof value.definition === "string" &&
+        value.definition.length > 0
     );
 }
 
@@ -94,6 +99,7 @@ function sleep(milliseconds: number): Promise<void> {
 export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     private pool: Pool | undefined;
     private requiredIndexes: RequiredIndex[] | undefined;
+    private indexValidationQuery: string | undefined;
 
     constructor(private readonly logger: StructuredLogger) {}
 
@@ -122,6 +128,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
                 this.logger.log("database.startup.connection_verified", { attempt });
                 await this.applyMigrations();
                 this.requiredIndexes = await this.readRequiredIndexes();
+                this.indexValidationQuery = await this.readIndexValidationQuery();
                 return;
             } catch (error) {
                 lastError = error;
@@ -181,24 +188,13 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         const requiredIndexes = this.requiredIndexes ?? (await this.readRequiredIndexes());
         const result = await this.query<IndexReadinessRow>(
             "health.readiness.indexes",
-            `SELECT expected.index_name
-             FROM unnest($1::text[], $2::boolean[]) AS expected(index_name, is_unique)
-             LEFT JOIN pg_class AS index_relation
-               ON index_relation.relname = expected.index_name
-              AND index_relation.relnamespace = 'public'::regnamespace
-              AND index_relation.relkind = 'i'
-             LEFT JOIN pg_index AS index_state
-               ON index_state.indexrelid = index_relation.oid
-             WHERE index_relation.oid IS NULL
-                OR index_state.indisvalid IS NOT TRUE
-                OR index_state.indisready IS NOT TRUE
-                OR index_state.indisunique <> expected.is_unique`,
-            [
-                requiredIndexes.map((index) => index.name),
-                requiredIndexes.map((index) => index.unique),
-            ],
+            this.indexValidationQuery ?? (await this.readIndexValidationQuery()),
+            [JSON.stringify(requiredIndexes)],
         );
-        if (result.rows.length > 0) {
+        if (
+            result.rows.length !== requiredIndexes.length ||
+            result.rows.some((row) => !row.healthy)
+        ) {
             throw new ServiceUnavailableException("Required database indexes are not ready");
         }
     }
@@ -345,6 +341,15 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
             throw new Error("database/index-operations/manifest.json contains duplicate names");
         }
         return manifest;
+    }
+
+    private async readIndexValidationQuery(): Promise<string> {
+        return readFile(
+            fileURLToPath(
+                new URL("../../database/index-operations/validation.query", import.meta.url),
+            ),
+            "utf8",
+        );
     }
 
     private async connect(operation: string): Promise<PoolClient> {

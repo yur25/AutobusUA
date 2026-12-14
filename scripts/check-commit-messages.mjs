@@ -34,10 +34,10 @@ function main() {
         throw new Error("Set PR_BASE_SHA and PR_HEAD_SHA to the pull request commit range.");
     }
 
-    const output = execFileSync("git", ["log", "--format=%s", `${baseSha}..${headSha}`], {
+    const output = execFileSync("git", ["log", "-z", "--format=%s", `${baseSha}..${headSha}`], {
         encoding: "utf8",
     });
-    const messages = output.split(/\r?\n/).filter(Boolean);
+    const messages = output === "" ? [] : output.slice(0, -1).split("\0");
 
     checkCommitMessages(messages);
     console.log(`Validated ${messages.length} commit message(s).`);

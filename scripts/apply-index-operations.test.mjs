@@ -22,7 +22,7 @@ describe("manual index operations", () => {
         }
         const client = {
             query: vi.fn(async () => ({
-                rows: [{ valid: true, ready: true, is_unique: operation.unique }],
+                rows: [{ index_exists: true, healthy: true }],
             })),
         };
 
@@ -40,17 +40,16 @@ describe("manual index operations", () => {
         const client = {
             query: vi.fn(async (statement) => {
                 statements.push(statement);
-                if (statement.trimStart().startsWith("SELECT index_state")) {
+                if (statement.trimStart().startsWith("SELECT expected.name")) {
                     inspectionCount += 1;
                     return {
                         rows:
                             inspectionCount === 1
-                                ? []
+                                ? [{ index_exists: false, healthy: false }]
                                 : [
                                       {
-                                          valid: true,
-                                          ready: true,
-                                          is_unique: operation.unique,
+                                          index_exists: true,
+                                          healthy: true,
                                       },
                                   ],
                     };
@@ -72,13 +71,13 @@ describe("manual index operations", () => {
         let inspectionCount = 0;
         const client = {
             query: vi.fn(async (statement) => {
-                if (statement.trimStart().startsWith("SELECT index_state")) {
+                if (statement.trimStart().startsWith("SELECT expected.name")) {
                     inspectionCount += 1;
                     return {
                         rows:
                             inspectionCount === 1
-                                ? []
-                                : [{ valid: false, ready: false, is_unique: true }],
+                                ? [{ index_exists: false, healthy: false }]
+                                : [{ index_exists: true, healthy: false }],
                     };
                 }
                 throw Object.assign(new Error("duplicate key"), { code: "23505" });

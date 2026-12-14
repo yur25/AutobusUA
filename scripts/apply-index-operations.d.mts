@@ -3,6 +3,7 @@ import type { Client } from "pg";
 export interface IndexOperation {
     name: string;
     unique: boolean;
+    definition: string;
     sql: string;
 }
 
