@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ConflictException } from "@nestjs/common";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { BookingError } from "@autobusua/bookings";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Trip, User, UserRole } from "../../src/common/domain.js";
-import { DatabaseService } from "../../src/common/database.service.js";
+import { DatabaseService, type SqlExecutor } from "../../src/common/database.service.js";
 import { executeIdempotently } from "../../src/common/idempotency.js";
 import { PostgresIdempotencyStore } from "../../src/common/postgres-idempotency.store.js";
 import { RequestContextService } from "../../src/common/request-context.service.js";
@@ -594,6 +595,55 @@ describe("PostgreSQL booking transactions", () => {
         expect(emptyPage).toMatchObject({ items: [], totalItems: 0, totalPages: 0 });
     });
 
+    it("reads ticket count and page from the same snapshot", async () => {
+        const { passengers, trip } = await createScenario();
+        const passenger = passengers[0];
+        if (!passenger) {
+            throw new Error("Test scenario did not create its passenger");
+        }
+        await bookingsService.purchase(passenger, trip.id, "snapshot-ticket-purchase-0001");
+
+        const withReadSnapshot = database.withReadSnapshot.bind(database);
+        let insertedBetweenQueries = false;
+        vi.spyOn(database, "withReadSnapshot").mockImplementation((operation, work) =>
+            withReadSnapshot(operation, async (executor) => {
+                const wrappedExecutor: SqlExecutor = {
+                    async query<Row extends import("pg").QueryResultRow>(
+                        name: string,
+                        text: string,
+                        values?: unknown[],
+                    ) {
+                        const result = await executor.query<Row>(name, text, values);
+                        if (name === "bookings.count_tickets" && !insertedBetweenQueries) {
+                            insertedBetweenQueries = true;
+                            await database.query(
+                                "tests.insert_ticket_during_snapshot",
+                                `INSERT INTO ticket
+                                    (id, passenger_id, trip_id, price, status, purchased_at, cancelled_at)
+                                 VALUES ($1, $2, $3, $4, 'CANCELLED', $5, $6)`,
+                                [
+                                    randomUUID(),
+                                    passenger.id,
+                                    trip.id,
+                                    trip.price,
+                                    "2099-01-01T00:00:00.000Z",
+                                    "2099-01-01T00:00:00.000Z",
+                                ],
+                            );
+                        }
+                        return result;
+                    },
+                };
+                return work(wrappedExecutor);
+            }),
+        );
+
+        const page = await bookingsRepository.listTickets(passenger.id, { pageSize: 10 });
+        expect(insertedBetweenQueries).toBe(true);
+        expect(page).toMatchObject({ totalItems: 1 });
+        expect(page.items).toHaveLength(1);
+    });
+
     it("rolls back the ticket and idempotency record if a later transaction step fails", async () => {
         const { passengers, trip } = await createScenario();
         const passenger = passengers[0];
@@ -846,12 +896,12 @@ describe("PostgreSQL booking transactions", () => {
             database.withTransaction("tests.duplicate_ticket", (executor) =>
                 bookingsRepository.createTicket(duplicate, executor),
             ),
-        ).rejects.toBeInstanceOf(ConflictException);
+        ).rejects.toBeInstanceOf(BookingError);
         await expect(
             database.withTransaction("tests.full_trip_increment", (executor) =>
                 bookingsRepository.adjustOccupiedSeats(trip.id, 1, executor),
             ),
-        ).rejects.toBeInstanceOf(ConflictException);
+        ).rejects.toBeInstanceOf(BookingError);
         await bookingsService.cancel(
             purchase.value.id,
             passenger,
@@ -865,7 +915,7 @@ describe("PostgreSQL booking transactions", () => {
                     executor,
                 ),
             ),
-        ).rejects.toBeInstanceOf(ConflictException);
+        ).rejects.toBeInstanceOf(BookingError);
     });
 
     it("persists, finds, and deletes an authentication session", async () => {

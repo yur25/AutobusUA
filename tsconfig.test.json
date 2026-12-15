@@ -5,5 +5,5 @@
         "noEmit": true
     },
     "exclude": ["node_modules", "dist"],
-    "include": ["src/**/*.ts", "tests/**/*.ts", "vitest.config.ts"]
+    "include": ["src/**/*.ts", "tests/**/*.ts", "packages/bookings/**/*.ts", "vitest.config.ts"]
 }

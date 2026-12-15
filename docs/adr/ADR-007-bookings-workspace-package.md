@@ -232,6 +232,15 @@ gain. Результати до/після фіксуються для одна�
 
 ## Confirmation
 
+- Рішення реалізоване в приватному `@autobusua/bookings` workspace-пакеті:
+  use cases та ports не імпортують NestJS, PostgreSQL чи `SqlExecutor`;
+  application adapter підключає спільний idempotency store та PostgreSQL
+  transaction. Unit, integration і E2E перевірки пройшли.
+- Два post-extraction suite проведено на зафіксованому seed anchor;
+  вимірювання та обмеження задокументовані в
+  [звіті порівняння](../05-performance-post-extraction.md). Результат не
+  доводить приросту; малий browse p95 зсув не відокремлюється від
+  run-to-run шуму.
 - Переконатися, що package public API типізований і не експортує application
   implementations або SQL executor.
 - Запустити контрактні тести бібліотеки з fake-портом і PostgreSQL-адаптера;
@@ -257,5 +266,8 @@ gain. Результати до/після фіксуються для одна�
 
 - [Spec 05: Профілювання та винесення модуля](../specs/05-performance.md)
 - [Baseline звіт](../05-performance-baseline.md)
+- [Pre-extraction baseline](../05-performance-pre-extraction.md)
+- [Post-extraction comparison](../05-performance-post-extraction.md)
+- [Performance audit](../audits/05-performance-audit.md)
 - [Додаткова перевірка Auth і Bookings](../05-performance-investigation.md)
 - [ADR template](../../standards/adr-template.md)

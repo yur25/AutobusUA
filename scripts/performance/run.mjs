@@ -973,6 +973,12 @@ async function runCalibration(stage = "standard") {
 }
 
 async function runPreExtractionBaseline() {
+    const configuredSeedAnchor = process.env.PERF_SEED_ANCHOR;
+    const seedAnchor = configuredSeedAnchor ? new Date(configuredSeedAnchor) : undefined;
+    if (configuredSeedAnchor && !Number.isFinite(seedAnchor?.getTime())) {
+        throw new Error("PERF_SEED_ANCHOR must be a valid ISO timestamp");
+    }
+
     await assertDockerAvailable();
     await mkdir(resultsDirectory, { recursive: true });
     await dockerCompose(["pull", "postgres", "k6"]);
@@ -1008,6 +1014,7 @@ async function runPreExtractionBaseline() {
                     completedAt: suiteStatus === "running" ? null : new Date().toISOString(),
                     error: suiteError,
                     dataset: BASELINE_DATASET,
+                    seedAnchor: fixture?.anchor ?? null,
                     warmupDuration,
                     repeats,
                     profiles: profiles.map(({ name, profile, ratePerMinute, duration }) => ({
@@ -1027,7 +1034,7 @@ async function runPreExtractionBaseline() {
         );
 
     try {
-        fixture = await prepareDatabase(BASELINE_DATASET);
+        fixture = await prepareDatabase(BASELINE_DATASET, seedAnchor?.toISOString());
         runtimeImageIds = await captureRuntimeImageIds();
         runtimeVersions = {
             hostNode: process.version,

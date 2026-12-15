@@ -6,6 +6,7 @@ Backend-платформа для пошуку міжміських автобу
 ## Стек
 
 - Node.js, TypeScript, NestJS;
+- private TypeScript workspace package for Bookings use cases and contracts;
 - PostgreSQL через `pg`, parameterized SQL і автоматичні міграції;
 - ESLint, Prettier, TypeScript strict mode;
 - Husky і lint-staged.
@@ -15,6 +16,10 @@ Backend-платформа для пошуку міжміських автобу
 HTTP API використовує PostgreSQL для автентифікації, заявок перевізників,
 рейсів і квитків. Під час старту застосунок перевіряє з'єднання та застосовує
 невиконані міграції; недоступна база зупиняє запуск.
+
+Бізнес-правила купівлі та скасування квитків ізольовані в приватному пакеті
+`packages/bookings`. NestJS, PostgreSQL і спільне сховище ідемпотентності
+підключаються застосунком через типізовані порти; пакет не публікується в npm.
 
 ## Встановлення та запуск
 

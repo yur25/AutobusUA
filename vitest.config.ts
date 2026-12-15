@@ -2,7 +2,12 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
     test: {
-        include: ["src/**/*.spec.ts", "tests/**/*.test.ts", "scripts/**/*.test.mjs"],
+        include: [
+            "src/**/*.spec.ts",
+            "packages/**/*.spec.ts",
+            "tests/**/*.test.ts",
+            "scripts/**/*.test.mjs",
+        ],
         setupFiles: ["./tests/setup.ts"],
         fileParallelism: false,
         maxWorkers: 1,
@@ -20,6 +25,7 @@ export default defineConfig({
                 "src/modules/auth/session-auth.guard.ts",
                 "src/modules/bookings/bookings.repository.ts",
                 "src/modules/bookings/bookings.service.ts",
+                "packages/bookings/src/bookings.ts",
                 "src/modules/carriers/carriers.repository.ts",
                 "src/modules/carriers/carriers.service.ts",
                 "src/modules/trips/trips.repository.ts",

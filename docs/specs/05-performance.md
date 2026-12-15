@@ -24,11 +24,18 @@ suite зберігає статус `failed` через помилку fixture �
 shared-trip сценарії purchase p95 становив 25,84–32,63 мс проти
 15,00–20,17 мс на різних рейсах; `lock_trip` p95 — 15,92–19,43 мс проти
 1,12–1,49 мс. Це доказ чутливості до контрольованої конкуренції, а не
-підтвердження production bottleneck. ADR-007 пропонує межу бібліотеки й DI;
-винесення ще не реалізовано.
+підтвердження production bottleneck. ADR-007 прийнято, pre-extraction
+контрольний набір зафіксовано, а Bookings винесено в приватний workspace-пакет
+із application-side PostgreSQL та idempotency адаптерами.
+Два post-extraction suites використали той самий seed anchor і профілі:
+повторюваного Bookings-specific bottleneck не виявлено, але й вимірюваного
+приросту немає; невеликий browse p95 зсув і шум першого post suite описані у
+[звіті порівняння](../05-performance-post-extraction.md) та
+[аудиті](../audits/05-performance-audit.md).
 
 Деталі, цифри та обмеження наведені у [baseline звіті](../05-performance-baseline.md),
 [дослідженні Auth і Bookings](../05-performance-investigation.md) та
+[pre-extraction звіті](../05-performance-pre-extraction.md) і
 [матриці профілювання](../05-performance-profile.md).
 
 ### Problem
@@ -74,8 +81,27 @@ workspace-пакет із типізованим контрактом та DI. �
   первинний вибір після вимірювань — Bookings, Auth розглянуто й відхилено
   як кандидата.
 - Рішення про межу бібліотеки та DI описано в
-  [ADR-007](../adr/ADR-007-bookings-workspace-package.md). ADR має статус
-  Proposed до перегляду; реалізацію пакета не розпочато.
+  [ADR-007](../adr/ADR-007-bookings-workspace-package.md), статус Accepted.
+- Зафіксовано короткий pre-extraction baseline з окремим `tickets-read`
+  профілем у [звіті pre-extraction](../05-performance-pre-extraction.md).
+- Реалізовано приватний пакет `@autobusua/bookings` у
+  `packages/bookings`: use cases, типізовані порти, DI clock/ID/logger/UoW,
+  application-side Nest error mapping та PostgreSQL unit-of-work адаптер.
+  Пакет не імпортує NestJS, PostgreSQL чи `SqlExecutor`; спільний idempotency
+  store і таблиця лишаються без змін.
+- Count і сторінка tickets лишилися під одним `REPEATABLE READ READ ONLY`
+  snapshot; інтеграційний тест навмисно вносить запис між count/page та
+  перевіряє консистентність результату.
+- Workspace build підключено до application build, typecheck, tests, dev
+  startup і Docker runtime image.
+- Проведено два post-extraction suite на тому самому large seed anchor,
+  rates, warm-up, тривалості, VU limits та infrastructure images. Результати,
+  app image digest, fingerprints, SQL/pool і CPU/RAM наведено у
+  [звіті порівняння](../05-performance-post-extraction.md); приросту
+  продуктивності не підтверджено, а малий browse p95 зсув лишається
+  невизначеним на тлі run-to-run шуму.
+- Підсумок архітектурної перевірки й Top-3 виміряних ризиків зафіксовано в
+  [аудиті Spec 05](../audits/05-performance-audit.md).
 
 ### Обрана межа та вимоги до реалізації
 
@@ -83,6 +109,14 @@ workspace-пакет із типізованим контрактом та DI. �
 бізнес-правила без залежності від NestJS, PostgreSQL, `SqlExecutor` чи інших
 application-specific реалізацій. Застосунок лишається composition root і
 надає реалізації DI-портів, HTTP adapters, DTO та мапінг помилок.
+
+Реалізація міститься в `packages/bookings/src`; публічний entry point експортує
+тільки use cases, типи контракту та transport-neutral `BookingError`.
+`BookingsService` адаптує ці помилки до HTTP, а
+`PostgresBookingsUnitOfWork` мостить типізований transaction port до
+існуючих repository методів і канонічного спільного idempotency helper/store.
+Бізнес-бібліотека отримує clock, ID generator, logger, read repository та
+unit of work через constructor dependencies.
 
 Порт запису має забезпечувати атомарність ідемпотентності, операцій над
 квитком і рейсом в одному транзакційному контексті. Існуючий спільний
