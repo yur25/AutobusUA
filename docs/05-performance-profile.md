@@ -35,6 +35,19 @@ applications, 100 sessions і 200 idempotency records — та read-only browse
 протягом 15 с при 60 ітераціях/хвилину (1 запит/с). Це перевірка інструмента,
 не baseline і не підстава для вибору модуля.
 
+Перед винесенням модуля `make load-pre-extraction` запускає короткий контрольний
+baseline на large seed. Для browse, protected, ticket-list, write та auth
+профілів виконується по три 60-секундні повтори з 30-секундним warm-up перед
+кожним повтором. Окремий `tickets-read` ізольовано вимірює
+`GET /api/v1/tickets/me` при 2 запитах/с — це 10% browse rate 20 запитів/с —
+та використовує таку саму частку розмірів сторінок, як protected сценарій.
+Write й auth отримують reset seed після warm-up та перед кожним повтором.
+Зберігаються сирі HTTP samples, endpoint percentiles, CPU/RAM, SQL і pool
+метрики, seed anchor, Git commit/tree, стан worktree та Docker image IDs.
+Запланований час навантаження — 22,5 хвилини, без урахування початкового build
+і seed. Це порівняльна контрольна точка для extraction, не SLA і не заміна
+повної baseline матриці.
+
 `make load-calibrate` виконує окремий короткий послідовний план:
 
 1. Browse на pilot seed: 30, 60 і 120 ітерацій/хвилину (0.5, 1 і 2 запити/с),

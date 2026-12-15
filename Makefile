@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help install dev start build test coverage smoke mutation typecheck lint format format-check verify db-up db-down db-migrate db-indexes perf-smoke load load-full load-calibrate profile perf-down perf-reset
+.PHONY: help install dev start build test coverage smoke mutation typecheck lint format format-check verify db-up db-down db-migrate db-indexes perf-smoke load load-full load-calibrate load-pre-extraction profile perf-down perf-reset
 
 PERF_STAGE ?= pilot
 
@@ -27,6 +27,7 @@ help:
 	@echo   load          Run the short, low-volume 1 VU pilot (default)
 	@echo   load-full     Run the full repeated k6 matrix after the pilot
 	@echo   load-calibrate Run short arrival-rate and dataset-size calibration runs
+	@echo   load-pre-extraction Run a short repeated pre-extraction baseline
 	@echo   profile       Run browse load with Node CPU/heap profiles and Docker stats
 	@echo   perf-down     Stop the isolated performance stack and preserve its database
 	@echo   perf-reset    Remove only the isolated performance stack and its database volume
@@ -101,6 +102,9 @@ load-full:
 
 load-calibrate:
 	node scripts/performance/run.mjs calibrate
+
+load-pre-extraction:
+	node scripts/performance/run.mjs pre-extraction
 
 profile:
 	node scripts/performance/run.mjs profile

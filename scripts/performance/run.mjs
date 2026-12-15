@@ -261,6 +261,7 @@ async function saveMetadata(runId, data) {
         runId,
         generatedAt: new Date().toISOString(),
         gitCommit,
+        gitTree: process.env.GIT_TREE,
         sourceTreeSha256: process.env.SOURCE_TREE_SHA256,
         sourceTreeDirty: process.env.SOURCE_TREE_DIRTY === "true",
         sourceTreePaths: JSON.parse(process.env.SOURCE_TREE_PATHS || "[]"),
@@ -277,6 +278,64 @@ async function saveMetadata(runId, data) {
         "utf8",
     );
     return metadata;
+}
+
+async function dockerImageId(reference) {
+    const { stdout } = await execFileAsync(
+        "docker",
+        ["image", "inspect", "--format", "{{.Id}}", reference],
+        { cwd: repositoryRoot, windowsHide: true },
+    );
+    const imageId = stdout.trim();
+    if (!/^sha256:[a-f0-9]{64}$/.test(imageId)) {
+        throw new Error(`Docker returned an invalid image ID for ${reference}`);
+    }
+    return imageId;
+}
+
+async function applicationContainerImageId() {
+    const { stdout: containerOutput } = await execFileAsync(
+        "docker",
+        [...composeArgs, "ps", "--quiet", "app"],
+        { cwd: repositoryRoot, windowsHide: true },
+    );
+    const containerId = containerOutput.trim();
+    if (!containerId) throw new Error("Unable to locate the performance app container");
+    const { stdout } = await execFileAsync(
+        "docker",
+        ["inspect", "--format", "{{.Image}}", containerId],
+        { cwd: repositoryRoot, windowsHide: true },
+    );
+    const imageId = stdout.trim();
+    if (!/^sha256:[a-f0-9]{64}$/.test(imageId)) {
+        throw new Error("Docker returned an invalid performance app image ID");
+    }
+    return imageId;
+}
+
+async function captureRuntimeImageIds() {
+    return {
+        app: await applicationContainerImageId(),
+        appBase: await dockerImageId("node:24-bookworm-slim"),
+        postgres: await dockerImageId("postgres:17-alpine"),
+        k6: await dockerImageId("grafana/k6:0.55.0"),
+    };
+}
+
+async function captureDatabaseServerVersion() {
+    const client = createClient();
+    try {
+        await client.connect();
+        const { rows } = await client.query(
+            "SELECT current_database() AS database_name, current_setting('server_version') AS server_version",
+        );
+        if (rows[0]?.database_name !== "autobusua_perf" || !rows[0]?.server_version) {
+            throw new Error("Unable to verify the local performance PostgreSQL version");
+        }
+        return rows[0].server_version;
+    } finally {
+        await client.end();
+    }
 }
 
 function fixtureMetadata(fixture) {
@@ -909,6 +968,181 @@ async function runCalibration(stage = "standard") {
         await dockerCompose(["stop", "app", "postgres"]);
         console.info(
             `Performance calibration ${suiteStatus}. Results: performance/results/${calibrationId}-summary.json`,
+        );
+    }
+}
+
+async function runPreExtractionBaseline() {
+    await assertDockerAvailable();
+    await mkdir(resultsDirectory, { recursive: true });
+    await dockerCompose(["pull", "postgres", "k6"]);
+    await runProcess("docker", ["pull", "node:24-bookworm-slim"]);
+
+    const baselineId = `pre-extraction-${timestampId()}`;
+    const suitePath = resolve(resultsDirectory, `${baselineId}-summary.json`);
+    const startedAt = new Date().toISOString();
+    const profiles = [
+        { name: "browse", profile: "browse", ratePerMinute: 1200, duration: "60s" },
+        { name: "protected", profile: "protected", ratePerMinute: 30, duration: "60s" },
+        { name: "tickets-read", profile: "tickets-read", ratePerMinute: 120, duration: "60s" },
+        { name: "write", profile: "write", ratePerMinute: 6, duration: "60s", reseed: true },
+        { name: "auth", profile: "auth", ratePerMinute: 12, duration: "60s", reseed: true },
+    ];
+    const repeats = 3;
+    const warmupDuration = "30s";
+    const completedRuns = [];
+    let suiteStatus = "running";
+    let suiteError;
+    let fixture;
+    let runtimeImageIds;
+    let runtimeVersions;
+    const persistSuite = () =>
+        writeFile(
+            suitePath,
+            `${JSON.stringify(
+                {
+                    baselineId,
+                    mode: "pre-extraction",
+                    status: suiteStatus,
+                    startedAt,
+                    completedAt: suiteStatus === "running" ? null : new Date().toISOString(),
+                    error: suiteError,
+                    dataset: BASELINE_DATASET,
+                    warmupDuration,
+                    repeats,
+                    profiles: profiles.map(({ name, profile, ratePerMinute, duration }) => ({
+                        name,
+                        profile,
+                        ratePerMinute,
+                        duration,
+                    })),
+                    runtimeImageIds,
+                    runtimeVersions,
+                    completedRuns,
+                },
+                null,
+                2,
+            )}\n`,
+            "utf8",
+        );
+
+    try {
+        fixture = await prepareDatabase(BASELINE_DATASET);
+        runtimeImageIds = await captureRuntimeImageIds();
+        runtimeVersions = {
+            hostNode: process.version,
+            postgres: await captureDatabaseServerVersion(),
+            k6: K6_VERSION,
+        };
+        await persistSuite();
+
+        for (const profile of profiles) {
+            for (let repeat = 1; repeat <= repeats; repeat += 1) {
+                if (profile.reseed) {
+                    fixture = await reseedDatabase(BASELINE_DATASET, fixture.anchor);
+                }
+                await restartPerformanceApp();
+
+                const warmupId = `${baselineId}-${profile.name}-repeat-${repeat}-warmup`;
+                const warmupStatsFile = resolve(resultsDirectory, `${warmupId}-docker-stats.csv`);
+                const warmupResult = await monitoredK6(
+                    profile.profile,
+                    `${warmupId}-summary`,
+                    {
+                        duration: warmupDuration,
+                        ratePerMinute: profile.ratePerMinute,
+                        preAllocatedVUs: 1,
+                        maxVUs: 2,
+                    },
+                    warmupStatsFile,
+                );
+                if (warmupResult.droppedIterations > 0) {
+                    throw new Error(
+                        `Pre-extraction warm-up ${profile.name} dropped ${warmupResult.droppedIterations} iterations`,
+                    );
+                }
+                if (profile.reseed) {
+                    fixture = await reseedDatabase(BASELINE_DATASET, fixture.anchor);
+                }
+
+                const runId = `${baselineId}-${profile.name}-repeat-${repeat}`;
+                const statsFile = resolve(resultsDirectory, `${runId}-docker-stats.csv`);
+                const measuredResult = await monitoredK6(
+                    profile.profile,
+                    `${runId}-summary`,
+                    {
+                        duration: profile.duration,
+                        ratePerMinute: profile.ratePerMinute,
+                        preAllocatedVUs: 1,
+                        maxVUs: 2,
+                        rawSamples: true,
+                    },
+                    statsFile,
+                );
+                if (measuredResult.droppedIterations > 0) {
+                    throw new Error(
+                        `Pre-extraction profile ${profile.name} dropped ${measuredResult.droppedIterations} iterations`,
+                    );
+                }
+                if (measuredResult.databaseFailures > 0) {
+                    throw new Error(
+                        `Pre-extraction profile ${profile.name} had ${measuredResult.databaseFailures} database failures`,
+                    );
+                }
+
+                const metadata = await saveMetadata(runId, {
+                    mode: "pre-extraction",
+                    baselineId,
+                    profile: profile.profile,
+                    repeat,
+                    duration: profile.duration,
+                    warmupDuration,
+                    ratePerMinute: profile.ratePerMinute,
+                    targetIterationsPerSecond: profile.ratePerMinute / 60,
+                    targetHttpRequestsPerSecond:
+                        (profile.ratePerMinute * (profile.profile === "write" ? 2 : 1)) / 60,
+                    preAllocatedVUs: 1,
+                    maxVUs: 2,
+                    fixture: fixtureMetadata(fixture),
+                    runtimeImageIds,
+                    runtimeVersions,
+                    k6Summary: measuredResult.resultPath,
+                    rawSamples: measuredResult.rawSamples,
+                    databaseMetrics: measuredResult.databaseMetrics,
+                    sqlQuerySamples: measuredResult.sqlQuerySamples,
+                    poolAcquireSamples: measuredResult.poolAcquireSamples,
+                    databaseFailures: measuredResult.databaseFailures,
+                    droppedIterations: measuredResult.droppedIterations,
+                    dockerStats: `performance/results/${runId}-docker-stats.csv`,
+                    elapsedMs: measuredResult.elapsedMs,
+                });
+                completedRuns.push({
+                    runId,
+                    profile: profile.profile,
+                    repeat,
+                    duration: profile.duration,
+                    ratePerMinute: profile.ratePerMinute,
+                    k6Summary: metadata.k6Summary,
+                    rawSamples: metadata.rawSamples,
+                    databaseMetrics: metadata.databaseMetrics,
+                    dockerStats: metadata.dockerStats,
+                    droppedIterations: metadata.droppedIterations,
+                    elapsedMs: metadata.elapsedMs,
+                });
+                await persistSuite();
+            }
+        }
+
+        suiteStatus = "passed";
+    } catch (error) {
+        suiteStatus = "failed";
+        suiteError = error instanceof Error ? error.message : "Pre-extraction baseline failed";
+        throw error;
+    } finally {
+        await persistSuite();
+        await dockerCompose(["stop", "app", "postgres"]);
+        console.info(
+            `Pre-extraction baseline ${suiteStatus}: performance/results/${baselineId}-summary.json`,
         );
     }
 }
@@ -1597,6 +1831,7 @@ async function main() {
             "smoke",
             "load",
             "calibrate",
+            "pre-extraction",
             "contention",
             "last-seat",
             "explain",
@@ -1607,7 +1842,7 @@ async function main() {
         ].includes(mode)
     ) {
         throw new Error(
-            "Usage: node scripts/performance/run.mjs <smoke|load [pilot|full]|calibrate [standard|large-rates|large-20]|contention [baseline-id]|last-seat [baseline-id]|explain <baseline-id>|profile [baseline-id]|down|reset>",
+            "Usage: node scripts/performance/run.mjs <smoke|load [pilot|full]|calibrate [standard|large-rates|large-20]|pre-extraction|contention [baseline-id]|last-seat [baseline-id]|explain <baseline-id>|profile [baseline-id]|down|reset>",
         );
     }
 
@@ -1616,6 +1851,11 @@ async function main() {
         windowsHide: true,
     });
     process.env.GIT_COMMIT = stdout.trim();
+    const { stdout: treeOutput } = await execFileAsync("git", ["rev-parse", "HEAD^{tree}"], {
+        cwd: repositoryRoot,
+        windowsHide: true,
+    });
+    process.env.GIT_TREE = treeOutput.trim();
     const sourceTree = await getSourceTreeFingerprint();
     process.env.SOURCE_TREE_SHA256 = sourceTree.sha256;
     process.env.SOURCE_TREE_DIRTY = String(sourceTree.dirty);
@@ -1624,6 +1864,7 @@ async function main() {
     if (mode === "smoke") return runSmoke();
     if (mode === "load") return runLoad(process.argv[3] ?? "pilot");
     if (mode === "calibrate") return runCalibration(process.argv[3] ?? "standard");
+    if (mode === "pre-extraction") return runPreExtractionBaseline();
     if (mode === "contention") return runContention(process.argv[3]);
     if (mode === "last-seat") return runLastSeatContention(process.argv[3]);
     if (mode === "explain") return runExplain(process.argv[3]);
