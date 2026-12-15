@@ -58,6 +58,29 @@ afterEach(() => {
 });
 
 describe("AuthService registration and login", () => {
+    it("records only verification duration when explicitly enabled", async () => {
+        const user = { ...createUser(), passwordHash: "test-hash:correct-password" };
+        const repository = createRepository({ findUserByPhone: vi.fn(async () => user) });
+        const logger = createLogger();
+        const service = new AuthService(repository, logger, new RequestContextService());
+        vi.stubEnv("PERFORMANCE_AUTH_VERIFY_TIMING", "true");
+        try {
+            await service.login({ phone: user.phone, password: "correct-password" });
+            expect(logger.log).toHaveBeenCalledWith("performance.auth.verify", {
+                durationMs: expect.any(Number),
+            });
+            vi.stubEnv("PERFORMANCE_AUTH_VERIFY_TIMING", "false");
+            vi.mocked(logger.log).mockClear();
+            await service.login({ phone: user.phone, password: "correct-password" });
+            expect(logger.log).not.toHaveBeenCalledWith(
+                "performance.auth.verify",
+                expect.anything(),
+            );
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
     it("normalizes phone numbers and rejects values outside the supported format", async () => {
         const { service } = createService(createRepository());
 

@@ -1,0 +1,85 @@
+name: autobusua-performance
+
+services:
+    postgres:
+        image: postgres:17-alpine
+        environment:
+            POSTGRES_DB: autobusua_perf
+            POSTGRES_USER: autobusua
+            POSTGRES_PASSWORD: performance-local-only
+        ports:
+            - "127.0.0.1:55433:5432"
+        volumes:
+            - performance-postgres-data:/var/lib/postgresql/data
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U autobusua -d autobusua_perf"]
+            interval: 2s
+            timeout: 3s
+            retries: 30
+        labels:
+            com.autobusua.purpose: local-performance
+
+    app:
+        build:
+            context: ..
+            dockerfile: Dockerfile
+            args:
+                GIT_COMMIT: ${GIT_COMMIT:?Performance runner must provide GIT_COMMIT}
+        environment:
+            NODE_ENV: production
+            PORT: 10000
+            DATABASE_URL: postgresql://autobusua:performance-local-only@postgres:5432/autobusua_perf
+            IDEMPOTENCY_CLEANUP_SCHEDULER_ENABLED: "false"
+            PERFORMANCE_METRICS_ENABLED: "true"
+            PERFORMANCE_AUTH_VERIFY_TIMING: ${PERF_AUTH_VERIFY_TIMING:-false}
+            NODE_OPTIONS: ${PERF_NODE_OPTIONS:-}
+        depends_on:
+            postgres:
+                condition: service_healthy
+        ports:
+            - "127.0.0.1:33001:10000"
+        healthcheck:
+            test:
+                [
+                    "CMD",
+                    "node",
+                    "-e",
+                    "fetch('http://127.0.0.1:10000/health').then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))",
+                ]
+            interval: 2s
+            timeout: 3s
+            retries: 30
+        labels:
+            com.autobusua.purpose: local-performance
+
+    k6:
+        image: grafana/k6:0.55.0
+        entrypoint: ["k6"]
+        environment:
+            BASE_URL: http://app:10000
+            PERF_PASSENGER_PHONE: ${PERF_PASSENGER_PHONE:-+380000000002}
+            PERF_CARRIER_PHONE: ${PERF_CARRIER_PHONE:-+380000000001}
+            PERF_PASSENGER_SESSION: ${PERF_PASSENGER_SESSION:-perf-passenger-session-0}
+            PERF_CARRIER_SESSION: ${PERF_CARRIER_SESSION:-perf-carrier-session-0}
+            PERF_PASSWORD: Perf-Only-Password-123!
+            PERF_TRIP_ID: ${PERF_TRIP_ID:-00000000-0000-4000-8000-000200000000}
+            PERF_SHARED_TRIP_ID: ${PERF_SHARED_TRIP_ID:-00000000-0000-4000-8000-000200000000}
+            PERF_COMPARE_TRIP_IDS: ${PERF_COMPARE_TRIP_IDS:-}
+            PERF_COMPARE_MODE: ${PERF_COMPARE_MODE:-shared}
+            PERF_RUN_ID: ${PERF_RUN_ID:-untracked}
+            PERF_VUS: ${PERF_VUS:-10}
+            PERF_DURATION: ${PERF_DURATION:-3m}
+            PERF_RATE_PER_MINUTE: ${PERF_RATE_PER_MINUTE:-60}
+            PERF_PREALLOCATED_VUS: ${PERF_PREALLOCATED_VUS:-1}
+            PERF_MAX_VUS: ${PERF_MAX_VUS:-2}
+        volumes:
+            - ./k6:/scripts:ro
+        depends_on:
+            app:
+                condition: service_healthy
+        labels:
+            com.autobusua.purpose: local-performance
+
+volumes:
+    performance-postgres-data:
+        name: autobusua-performance-postgres-data

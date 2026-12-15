@@ -10,8 +10,46 @@ function databaseWithPool(pool: object): DatabaseService {
 }
 
 describe("DatabaseService failure handling", () => {
+    it("aggregates SQL and pool-acquire timings only when performance metrics are enabled", async () => {
+        const previousValue = process.env.PERFORMANCE_METRICS_ENABLED;
+        process.env.PERFORMANCE_METRICS_ENABLED = "true";
+        try {
+            const client = {
+                query: vi.fn(async () => ({ rows: [{ value: 1 }], rowCount: 1 })),
+                release: vi.fn(),
+            };
+            const database = databaseWithPool({
+                connect: vi.fn(async () => client),
+            });
+
+            await database.query("test.metrics", "SELECT 1");
+            await database.query(
+                "idempotency.ticket.cancel:00000000-0000-4000-8000-000000000001",
+                "SELECT 1",
+            );
+            await database.query(
+                "idempotency.ticket.cancel:00000000-0000-4000-8000-000000000002",
+                "SELECT 1",
+            );
+            const metrics = database.getPerformanceMetrics();
+
+            expect(metrics?.sql.total?.samples).toBe(3);
+            expect(metrics?.sql.byOperation["test.metrics"]?.samples).toBe(1);
+            expect(metrics?.sql.byOperation["idempotency.ticket.cancel"]?.samples).toBe(2);
+            expect(metrics?.poolAcquire.total?.samples).toBe(3);
+            expect(database.resetPerformanceMetrics()).toBe(true);
+            expect(database.getPerformanceMetrics()?.sql.total).toBeNull();
+        } finally {
+            if (previousValue === undefined) {
+                delete process.env.PERFORMANCE_METRICS_ENABLED;
+            } else {
+                process.env.PERFORMANCE_METRICS_ENABLED = previousValue;
+            }
+        }
+    });
+
     it("returns 503 until all required indexes are valid and ready", async () => {
-        const missingIndexPool = {
+        const missingIndexClient = {
             query: vi
                 .fn()
                 .mockResolvedValueOnce({ rows: [], rowCount: 1 })
@@ -19,12 +57,16 @@ describe("DatabaseService failure handling", () => {
                     rows: [{ index_name: "ticket_one_active_per_passenger_trip", healthy: false }],
                     rowCount: 1,
                 }),
+            release: vi.fn(),
+        };
+        const missingIndexPool = {
+            connect: vi.fn(async () => missingIndexClient),
         };
         await expect(databaseWithPool(missingIndexPool).checkReadiness()).rejects.toBeInstanceOf(
             ServiceUnavailableException,
         );
 
-        const readyPool = {
+        const readyClient = {
             query: vi
                 .fn()
                 .mockResolvedValueOnce({ rows: [], rowCount: 1 })
@@ -32,9 +74,14 @@ describe("DatabaseService failure handling", () => {
                     rows: Array.from({ length: 7 }, () => ({ healthy: true })),
                     rowCount: 7,
                 }),
+            release: vi.fn(),
+        };
+        const readyPool = {
+            connect: vi.fn(async () => readyClient),
         };
         await expect(databaseWithPool(readyPool).checkReadiness()).resolves.toBeUndefined();
-        expect(readyPool.query).toHaveBeenCalledTimes(2);
+        expect(readyClient.query).toHaveBeenCalledTimes(2);
+        expect(readyClient.release).toHaveBeenCalledTimes(2);
     });
 
     it.each([
@@ -54,24 +101,34 @@ describe("DatabaseService failure handling", () => {
         const unavailable = Object.assign(new Error("connection refused"), {
             code: "ECONNREFUSED",
         });
-        const unavailablePool = {
+        const unavailableClient = {
             query: vi.fn(async () => {
                 throw unavailable;
             }),
+            release: vi.fn(),
+        };
+        const unavailablePool = {
+            connect: vi.fn(async () => unavailableClient),
         };
         await expect(
             databaseWithPool(unavailablePool).query("test.unavailable", "SELECT 1"),
         ).rejects.toBeInstanceOf(ServiceUnavailableException);
+        expect(unavailableClient.release).toHaveBeenCalledOnce();
 
         const constraint = Object.assign(new Error("duplicate"), { code: "23505" });
-        const constraintPool = {
+        const constraintClient = {
             query: vi.fn(async () => {
                 throw constraint;
             }),
+            release: vi.fn(),
+        };
+        const constraintPool = {
+            connect: vi.fn(async () => constraintClient),
         };
         await expect(
             databaseWithPool(constraintPool).query("test.constraint", "INSERT"),
         ).rejects.toBe(constraint);
+        expect(constraintClient.release).toHaveBeenCalledOnce();
     });
 
     it("rolls back and releases the client when transaction work fails", async () => {

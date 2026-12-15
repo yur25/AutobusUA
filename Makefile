@@ -1,6 +1,8 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help install dev start build test coverage smoke mutation typecheck lint format format-check verify db-up db-down db-migrate db-indexes
+.PHONY: help install dev start build test coverage smoke mutation typecheck lint format format-check verify db-up db-down db-migrate db-indexes perf-smoke load load-full load-calibrate profile perf-down perf-reset
+
+PERF_STAGE ?= pilot
 
 help:
 	@echo Available targets:
@@ -21,6 +23,13 @@ help:
 	@echo   db-down       Stop local services without removing database data
 	@echo   db-migrate    Apply pending PostgreSQL migrations
 	@echo   db-indexes    Apply manual indexes (DB_OPERATION_TARGET=<database>)
+	@echo   perf-smoke    Start isolated performance stack and run one safe k6 smoke
+	@echo   load          Run the short, low-volume 1 VU pilot (default)
+	@echo   load-full     Run the full repeated k6 matrix after the pilot
+	@echo   load-calibrate Run short arrival-rate and dataset-size calibration runs
+	@echo   profile       Run browse load with Node CPU/heap profiles and Docker stats
+	@echo   perf-down     Stop the isolated performance stack and preserve its database
+	@echo   perf-reset    Remove only the isolated performance stack and its database volume
 
 install:
 	npm ci
@@ -80,3 +89,24 @@ db-migrate:
 
 db-indexes:
 	npm run db:indexes -- --target=$(DB_OPERATION_TARGET)
+
+perf-smoke:
+	node scripts/performance/run.mjs smoke
+
+load:
+	node scripts/performance/run.mjs load $(PERF_STAGE)
+
+load-full:
+	node scripts/performance/run.mjs load full
+
+load-calibrate:
+	node scripts/performance/run.mjs calibrate
+
+profile:
+	node scripts/performance/run.mjs profile
+
+perf-down:
+	node scripts/performance/run.mjs down
+
+perf-reset:
+	node scripts/performance/run.mjs reset
