@@ -31,6 +31,14 @@ Compose та окремими unit, integration, E2E і mutation tests.
   migration, integration та E2E тести мають відхиляти іншу назву БД.
 - [ ] Переконатися, що `make test` залишає Compose запущеним, не видаляє БД, а
   тести прибирають лише створені ними записи.
+- [ ] Performance-перевірки виконувати лише через окрему disposable PostgreSQL
+  `autobusua_perf` у performance Compose project; не під'єднувати їх до локальної
+  робочої/тестової БД, staging чи production.
+- [ ] Перед повними вимірюваннями перевірити `make perf-smoke`; `make load` та
+  `make profile` запускати окремо, переглядати згенеровані k6 summary, Docker
+  CPU/RAM samples і Node CPU/heap профілі.
+- [ ] `make perf-down` має зупиняти лише performance stack зі збереженням volume;
+  `make perf-reset` має видаляти лише його окремий volume.
 - [ ] Запустити `make db-up` і `make db-migrate`; повторне застосування
   міграцій не має повторно створювати вже застосовану схему.
 - [ ] Перевірити запуск міграцій з іншої робочої директорії зі збереженою

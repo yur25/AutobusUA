@@ -6,6 +6,7 @@ Backend-платформа для пошуку міжміських автобу
 ## Стек
 
 - Node.js, TypeScript, NestJS;
+- private TypeScript workspace package for Bookings use cases and contracts;
 - PostgreSQL через `pg`, parameterized SQL і автоматичні міграції;
 - ESLint, Prettier, TypeScript strict mode;
 - Husky і lint-staged.
@@ -15,6 +16,10 @@ Backend-платформа для пошуку міжміських автобу
 HTTP API використовує PostgreSQL для автентифікації, заявок перевізників,
 рейсів і квитків. Під час старту застосунок перевіряє з'єднання та застосовує
 невиконані міграції; недоступна база зупиняє запуск.
+
+Бізнес-правила купівлі та скасування квитків ізольовані в приватному пакеті
+`packages/bookings`. NestJS, PostgreSQL і спільне сховище ідемпотентності
+підключаються застосунком через типізовані порти; пакет не публікується в npm.
 
 ## Встановлення та запуск
 
@@ -62,6 +67,32 @@ Compose ізолює PostgreSQL від системних портів, публ
 Для нової локальної БД виконайте `make db-migrate`, а потім
 `make db-indexes DB_OPERATION_TARGET=localhost/autobusua` перед перевіркою
 `/health/ready`; змініть ціль, якщо host або назва БД у `.env` відрізняються.
+
+## Локальне профілювання продуктивності
+
+Performance-тести використовують окремий Docker Compose stack із власною
+PostgreSQL `autobusua_perf` на `127.0.0.1:55433`; звичайна локальна БД,
+`autobusua_test`, staging та production не використовуються. Потрібен Docker
+із Linux container engine. Compose project має окремий volume; звичайне
+зупинення зберігає його, а `make perf-reset` видаляє тільки цей performance
+volume.
+
+`make perf-smoke` готує невеликий синтетичний набір і виконує один smoke на
+k6 `0.55.0` проти health/readiness/version, пошуку рейсів та авторизованого
+списку квитків. Результати зберігаються в `performance/results/`.
+`make load` запускає короткий pilot; `make load-calibrate` послідовно перевіряє
+arrival rate 0.5/1/2 запити за секунду, seed різного розміру та окремі read,
+auth і write профілі. Профілі мають фіксований темп і обмежену кількість VU; окремий contention
+тест обмежений п'ятьма flows/с і максимум п'ятьма VU.
+`make load-full` запускає повторні профілі на large seed із зафіксованим
+arrival rate та Docker CPU/RAM збором для app, PostgreSQL і k6. Browse виконується
+при 20 запитах/с по 6 хвилин із трьома повторами; аварійні межі та решту
+параметрів описано в [матриці профілювання](docs/05-performance-profile.md).
+`make profile` додає Node.js CPU/heap профайлінг до browse профілю. Write та auth прогони
+перед вимірюваннями повертають БД до того самого synthetic seed. Калібрування
+й повні вимірювання запускайте окремо від інших тестів.
+`make perf-down` зупиняє stack без видалення даних; `make perf-reset` видаляє
+тільки його контейнери та volume.
 
 Шлях до structural migrations та manifest індексів визначається від модуля
 застосунку, а не від поточної директорії; під час перенесення збірки потрібно

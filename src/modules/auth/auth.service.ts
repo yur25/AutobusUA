@@ -7,6 +7,7 @@ import {
 } from "@nestjs/common";
 import * as argon2 from "argon2";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import type { User } from "../../common/domain.js";
 import { StructuredLogger } from "../../common/structured-logger.js";
 import { RequestContextService } from "../../common/request-context.service.js";
@@ -141,7 +142,14 @@ export class AuthService {
             throw error;
         }
         const user = await this.authRepository.findUserByPhone(phone);
+        const measureVerify = process.env.PERFORMANCE_AUTH_VERIFY_TIMING === "true";
+        const startedAt = measureVerify && user ? performance.now() : undefined;
         const valid = user ? await argon2.verify(user.passwordHash, dto.password) : false;
+        if (startedAt !== undefined) {
+            this.logger.log("performance.auth.verify", {
+                durationMs: performance.now() - startedAt,
+            });
+        }
         if (!user || !valid) {
             throw new UnauthorizedException("Invalid phone number or password");
         }

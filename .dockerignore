@@ -11,4 +11,5 @@ reports
 !.env.example
 !.env.test.example
 tests
+performance/results
 *.log

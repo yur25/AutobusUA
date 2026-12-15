@@ -1,4 +1,5 @@
-import { ConflictException, Injectable } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
+import { BookingError, type BookingTicketWithTrip } from "@autobusua/bookings";
 import { DatabaseService, type SqlExecutor } from "../../common/database.service.js";
 import type { Ticket, Trip } from "../../common/domain.js";
 import {
@@ -15,7 +16,7 @@ import type { TicketQueryDto } from "./bookings.dto.js";
 
 export const BOOKINGS_REPOSITORY = Symbol("BOOKINGS_REPOSITORY");
 
-export type TicketWithTrip = Ticket & { trip: Trip };
+export type TicketWithTrip = BookingTicketWithTrip;
 
 export interface BookingsRepository {
     findTripForUpdate(id: string, executor: SqlExecutor): Promise<Trip | undefined>;
@@ -156,7 +157,7 @@ export class PostgresBookingsRepository implements BookingsRepository {
             if (!isActiveTicketUniqueViolation(error)) {
                 throw error;
             }
-            throw new ConflictException("An active ticket for this trip already exists");
+            throw new BookingError("conflict", "An active ticket for this trip already exists");
         }
     }
 
@@ -169,7 +170,7 @@ export class PostgresBookingsRepository implements BookingsRepository {
             [id, cancelledAt],
         );
         if (result.rowCount !== 1) {
-            throw new ConflictException("Ticket is already cancelled");
+            throw new BookingError("conflict", "Ticket is already cancelled");
         }
         this.logger.log("repository.bookings.cancel_ticket", {
             ticketId: id,
@@ -188,7 +189,7 @@ export class PostgresBookingsRepository implements BookingsRepository {
             [tripId, delta],
         );
         if (result.rowCount !== 1) {
-            throw new ConflictException("Trip capacity invariant would be violated");
+            throw new BookingError("conflict", "Trip capacity invariant would be violated");
         }
         this.logger.log("repository.bookings.adjust_occupied_seats", {
             tripId,
