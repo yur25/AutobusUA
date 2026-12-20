@@ -2,6 +2,7 @@ import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 import type { OnApplicationShutdown, OnModuleInit } from "@nestjs/common";
 import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 import { StructuredLogger } from "./structured-logger.js";
@@ -37,6 +38,7 @@ interface IndexReadinessRow extends QueryResultRow {
 const STARTUP_ATTEMPTS = 3;
 const MAX_TRANSACTION_RETRIES = 3;
 const RETRY_DELAYS_MS = [25, 50, 100];
+const UUID_OPERATION_SEGMENT = /:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 function isRequiredIndex(value: unknown): value is RequiredIndex {
     return (
@@ -55,6 +57,62 @@ function isRequiredIndex(value: unknown): value is RequiredIndex {
 
 function retryDelay(index: number): number {
     return RETRY_DELAYS_MS[index] ?? RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1] ?? 100;
+}
+
+export interface PerformanceTimingSummary {
+    samples: number;
+    meanMs: number;
+    p50Ms: number;
+    p95Ms: number;
+    p99Ms: number;
+    maxMs: number;
+}
+
+export interface DatabasePerformanceMetrics {
+    sql: {
+        total: PerformanceTimingSummary | null;
+        byOperation: Record<string, PerformanceTimingSummary>;
+    };
+    poolAcquire: {
+        total: PerformanceTimingSummary | null;
+        byOperation: Record<string, PerformanceTimingSummary>;
+    };
+    failures: {
+        queries: number;
+        connections: number;
+    };
+}
+
+function summarizeTimings(samples: number[]): PerformanceTimingSummary | null {
+    if (samples.length === 0) return null;
+    const sorted = [...samples].sort((left, right) => left - right);
+    const percentile = (quantile: number) => {
+        const index = (sorted.length - 1) * quantile;
+        const lower = Math.floor(index);
+        const upper = Math.ceil(index);
+        const lowerValue = sorted[lower] ?? 0;
+        const upperValue = sorted[upper] ?? lowerValue;
+        return lowerValue + (upperValue - lowerValue) * (index - lower);
+    };
+    return {
+        samples: sorted.length,
+        meanMs: samples.reduce((total, value) => total + value, 0) / samples.length,
+        p50Ms: percentile(0.5),
+        p95Ms: percentile(0.95),
+        p99Ms: percentile(0.99),
+        maxMs: sorted[sorted.length - 1] ?? 0,
+    };
+}
+
+function summarizeTimingMap(
+    timings: Map<string, number[]>,
+): Record<string, PerformanceTimingSummary> {
+    const summaries: Record<string, PerformanceTimingSummary> = {};
+    for (const [operation, samples] of timings) {
+        const summary = summarizeTimings(samples);
+        if (summary) summaries[operation] = summary;
+    }
+    return summaries;
 }
 
 export function postgresErrorCode(error: unknown): string | undefined {
@@ -100,6 +158,11 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     private pool: Pool | undefined;
     private requiredIndexes: RequiredIndex[] | undefined;
     private indexValidationQuery: string | undefined;
+    private readonly performanceMetricsEnabled = process.env.PERFORMANCE_METRICS_ENABLED === "true";
+    private readonly sqlTimings = new Map<string, number[]>();
+    private readonly poolAcquireTimings = new Map<string, number[]>();
+    private queryFailureCount = 0;
+    private connectionFailureCount = 0;
 
     constructor(private readonly logger: StructuredLogger) {}
 
@@ -154,32 +217,67 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         await this.closePool();
     }
 
+    getPerformanceMetrics(): DatabasePerformanceMetrics | undefined {
+        if (!this.performanceMetricsEnabled) return undefined;
+        return {
+            sql: {
+                total: summarizeTimings([...this.sqlTimings.values()].flat()),
+                byOperation: summarizeTimingMap(this.sqlTimings),
+            },
+            poolAcquire: {
+                total: summarizeTimings([...this.poolAcquireTimings.values()].flat()),
+                byOperation: summarizeTimingMap(this.poolAcquireTimings),
+            },
+            failures: {
+                queries: this.queryFailureCount,
+                connections: this.connectionFailureCount,
+            },
+        };
+    }
+
+    resetPerformanceMetrics(): boolean {
+        if (!this.performanceMetricsEnabled) return false;
+        this.sqlTimings.clear();
+        this.poolAcquireTimings.clear();
+        this.queryFailureCount = 0;
+        this.connectionFailureCount = 0;
+        return true;
+    }
+
     async query<Row extends QueryResultRow = QueryResultRow>(
         operation: string,
         text: string,
         values: unknown[] = [],
     ): Promise<SqlResult<Row>> {
-        const pool = this.requirePool();
-        const startedAt = Date.now();
+        let client: PoolClient | undefined;
+        let queryStartedAt: number | undefined;
         try {
-            const result = await pool.query<Row>(text, values);
+            client = await this.connect(operation);
+            queryStartedAt = performance.now();
+            const result = await client.query<Row>(text, values);
             const rowCount = result.rowCount ?? result.rows.length;
+            const durationMs = performance.now() - queryStartedAt;
+            this.recordTiming(this.sqlTimings, operation, durationMs);
             this.logger.debug("database.query.completed", {
                 operation,
                 rowCount,
-                durationMs: Date.now() - startedAt,
+                durationMs,
             });
             return { rows: result.rows, rowCount };
         } catch (error) {
+            if (this.performanceMetricsEnabled) this.queryFailureCount += 1;
             this.logger.error("database.query.failed", undefined, {
                 operation,
                 errorCode: postgresErrorCode(error) ?? null,
-                durationMs: Date.now() - startedAt,
+                durationMs:
+                    queryStartedAt === undefined ? null : performance.now() - queryStartedAt,
             });
             if (isDatabaseUnavailable(error)) {
                 throw new ServiceUnavailableException("Database temporarily unavailable");
             }
             throw error;
+        } finally {
+            client?.release();
         }
     }
 
@@ -353,12 +451,30 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     }
 
     private async connect(operation: string): Promise<PoolClient> {
+        const measurePoolWait = process.env.PERFORMANCE_METRICS_ENABLED === "true";
+        const startedAt = measurePoolWait ? performance.now() : 0;
         try {
-            return await this.requirePool().connect();
+            const pool = this.requirePool();
+            const client = await pool.connect();
+            this.recordTiming(
+                this.poolAcquireTimings,
+                operation,
+                measurePoolWait ? performance.now() - startedAt : 0,
+            );
+            return client;
         } catch (error) {
+            if (this.performanceMetricsEnabled) this.connectionFailureCount += 1;
+            if (measurePoolWait) {
+                this.recordTiming(
+                    this.poolAcquireTimings,
+                    operation,
+                    performance.now() - startedAt,
+                );
+            }
             this.logger.error("database.connection.failed", undefined, {
                 operation,
                 errorCode: postgresErrorCode(error) ?? null,
+                waitMs: measurePoolWait ? performance.now() - startedAt : null,
             });
             throw error;
         }
@@ -371,21 +487,24 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
                 text: string,
                 values: unknown[] = [],
             ): Promise<SqlResult<Row>> => {
-                const startedAt = Date.now();
+                const startedAt = performance.now();
                 try {
                     const result = await client.query<Row>(text, values);
                     const rowCount = result.rowCount ?? result.rows.length;
+                    const durationMs = performance.now() - startedAt;
+                    this.recordTiming(this.sqlTimings, `${transaction}.${operation}`, durationMs);
                     this.logger.debug("database.query.completed", {
                         operation: `${transaction}.${operation}`,
                         rowCount,
-                        durationMs: Date.now() - startedAt,
+                        durationMs,
                     });
                     return { rows: result.rows, rowCount };
                 } catch (error) {
+                    if (this.performanceMetricsEnabled) this.queryFailureCount += 1;
                     this.logger.error("database.query.failed", undefined, {
                         operation: `${transaction}.${operation}`,
                         errorCode: postgresErrorCode(error) ?? null,
-                        durationMs: Date.now() - startedAt,
+                        durationMs: performance.now() - startedAt,
                     });
                     if (isDatabaseUnavailable(error)) {
                         throw new ServiceUnavailableException("Database temporarily unavailable");
@@ -401,6 +520,14 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
             throw new Error("Database pool has not been initialized");
         }
         return this.pool;
+    }
+
+    private recordTiming(timings: Map<string, number[]>, operation: string, durationMs: number) {
+        if (!this.performanceMetricsEnabled) return;
+        const metricOperation = operation.replace(UUID_OPERATION_SEGMENT, "");
+        const samples = timings.get(metricOperation) ?? [];
+        samples.push(durationMs);
+        timings.set(metricOperation, samples);
     }
 
     private async closePool(): Promise<void> {

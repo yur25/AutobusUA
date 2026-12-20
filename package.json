@@ -7,9 +7,9 @@
         "doc": "docs"
     },
     "scripts": {
-        "build": "node scripts/write-build-info.mjs && tsc -p tsconfig.json",
+        "build": "npm run build --workspace @autobusua/bookings && node scripts/write-build-info.mjs && tsc -p tsconfig.json",
         "start": "node scripts/start-app.mjs",
-        "start:dev": "node scripts/write-build-info.mjs && node --enable-source-maps --import @swc-node/register/esm-register --watch scripts/start-dev.mjs",
+        "start:dev": "npm run build --workspace @autobusua/bookings && node scripts/write-build-info.mjs && node --enable-source-maps --import @swc-node/register/esm-register --watch scripts/start-dev.mjs",
         "start:prod": "node scripts/start-app.mjs",
         "db:migrate": "npm run build && node scripts/migrate.mjs",
         "db:migrate:test": "npm run build && node scripts/migrate-test.mjs",
@@ -18,13 +18,13 @@
         "format": "prettier --write .",
         "format:check": "prettier --check .",
         "lint": "eslint .",
-        "typecheck": "node scripts/write-build-info.mjs && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
-        "test": "vitest run",
-        "test:unit": "vitest run src scripts",
-        "test:integration": "vitest run tests/integration",
-        "test:e2e": "vitest run tests/e2e",
-        "test:coverage": "vitest run --coverage",
-        "test:coverage:carriers": "vitest run --coverage --coverage.include=src/modules/carriers/carriers.service.ts src/modules/carriers/carriers.service.spec.ts",
+        "typecheck": "npm run build --workspace @autobusua/bookings && node scripts/write-build-info.mjs && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+        "test": "npm run build --workspace @autobusua/bookings && vitest run",
+        "test:unit": "npm run build --workspace @autobusua/bookings && vitest run src scripts packages/bookings",
+        "test:integration": "npm run build --workspace @autobusua/bookings && vitest run tests/integration",
+        "test:e2e": "npm run build --workspace @autobusua/bookings && vitest run tests/e2e",
+        "test:coverage": "npm run build --workspace @autobusua/bookings && vitest run --coverage",
+        "test:coverage:carriers": "npm run build --workspace @autobusua/bookings && vitest run --coverage --coverage.include=src/modules/carriers/carriers.service.ts src/modules/carriers/carriers.service.spec.ts",
         "test:watch": "vitest",
         "smoke:test": "vitest run tests/e2e/smoke.test.ts",
         "verify": "npm run format:check && npm run lint && npm run typecheck && make test",
@@ -43,11 +43,15 @@
     "author": "",
     "license": "ISC",
     "type": "module",
+    "workspaces": [
+        "packages/bookings"
+    ],
     "bugs": {
         "url": "https://github.com/yur25/AutobusUA/issues"
     },
     "homepage": "https://github.com/yur25/AutobusUA#readme",
     "dependencies": {
+        "@autobusua/bookings": "1.0.0",
         "@nestjs/common": "^12.5.1",
         "@nestjs/core": "^12.5.1",
         "@nestjs/platform-express": "^12.5.1",
